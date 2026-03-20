@@ -1,0 +1,28 @@
+# Output data
+*.xlsx
+*.xlsx.bak
+*.xlsx.tmp
+
+# Checkpoint / runtime state
+scraper_checkpoint.json
+scraper_checkpoint.json.bak
+scraper_checkpoint.json.tmp
+
+# Excel temp/lock files
+~$*
+
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+
+# Environment
+.env
+.venv/
+venv/
