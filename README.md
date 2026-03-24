@@ -1,11 +1,11 @@
-# FREE Google Maps Scraper – NE India Electric/Electronics Shops
+# Google Maps Scraper – India Electric/Electronics Shops
 ## No API Key Required
 
-Scrapes Google Maps directly using Chrome browser automation.
+Scrapes Google Maps for electric and electronics shops across all Indian states using Chrome browser automation.
 
 ---
 
-## What You Need (Free)
+## Requirements
 
 | Requirement | How to get it |
 |-------------|--------------|
@@ -15,71 +15,83 @@ Scrapes Google Maps directly using Chrome browser automation.
 
 ---
 
-## Step 1 — Install Python Packages
-
-Open Command Prompt / Terminal and run:
+## Setup
 
 ```bash
 pip install -r requirements.txt
 ```
 
-This installs:
-- `selenium` — controls Chrome browser
-- `webdriver-manager` — auto-downloads ChromeDriver (matches your Chrome version)
-- `openpyxl` — writes Excel files
-- `pandas` — data handling
-- `tqdm` — progress bar
+---
+
+## Usage
+
+### Single state
+```bash
+python scraper.py --state MAHARASHTRA
+python scraper.py --state MAHARASHTRA --workers 3
+python scraper.py --state MAHARASHTRA --test   # 2 pincodes per district
+```
+
+### List available states
+```bash
+python scraper.py --state list
+```
+
+### All states (orchestrator)
+```bash
+python orchestrator.py --all
+python orchestrator.py --all --workers 3
+python orchestrator.py --all --test
+```
+
+### Specific states
+```bash
+python orchestrator.py --states MAHARASHTRA KARNATAKA "TAMIL NADU"
+```
+
+### Background / server mode
+```bash
+# Using nohup
+nohup python orchestrator.py --all --workers 3 > /dev/null 2>&1 &
+
+# Using screen (recommended)
+screen -dmS scraper python orchestrator.py --all --workers 3
+screen -r scraper   # reattach to see output
+```
+
+### Check progress
+```bash
+python orchestrator.py --status
+tail -f logs/orchestrator.log
+tail -f output/MAHARASHTRA/MAHARASHTRA.log
+```
+
+### Resume after interruption
+```bash
+python orchestrator.py --resume                  # retries failed + remaining
+python scraper.py --state MAHARASHTRA             # single state auto-resumes
+```
 
 ---
 
-## Step 2 — Run the Scraper
+## Project Structure
 
-### All 4 priority states (Assam, Manipur, Meghalaya, Tripura):
-```bash
-python scraper.py --states Assam Manipur Meghalaya Tripura
 ```
-
-### Single state (good for testing first):
-```bash
-python scraper.py --states Assam
+mapsdata/
+  scraper.py          # Core scraping module
+  orchestrator.py     # State queue manager (runs states one-by-one)
+  config.py           # Shared config, logging, pincode loader
+  pincodes.csv        # All-India pincode data (~20k entries)
+  requirements.txt    # Python dependencies
+  output/             # Per-state output (gitignored)
+    {STATE}/
+      {STATE}_Electric_Shops.xlsx
+      {STATE}_checkpoint.json
+      {STATE}.log
+  logs/               # Orchestrator logs (gitignored)
+    orchestrator.log
+    state_queue.json
 ```
-
-### Quick test (3 pincodes per state, ~5 minutes):
-```bash
-python scraper.py --states Assam --test
-```
-
-### Watch Chrome work (visible browser window):
-```bash
-python scraper.py --states Assam --visible
-```
-
-### All 8 NE states:
-```bash
-python scraper.py --states all
-```
-
----
-
-## Output Files
-
-| File | Description |
-|------|-------------|
-| `NE_Electric_Shops.xlsx` | Final Excel with all data |
-| `scraper_checkpoint.json` | Auto-save progress file |
-
----
-
-## Auto-Resume After Interruption
-
-If the script stops (you close it, PC restarts, etc.):
-
-```bash
-# Just run the same command again — it skips already-done pincodes
-python scraper.py --states Assam Manipur Meghalaya Tripura
-```
-
-Progress is saved every 50 pincodes automatically.
 
 ---
 
@@ -102,30 +114,42 @@ Progress is saved every 50 pincodes automatically.
 
 ---
 
-## Advanced Options
+## CLI Options
+
+### scraper.py (single state)
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--states` | Assam | Space-separated state names, or `all` |
-| `--output` | NE_Electric_Shops.xlsx | Output file name |
-| `--checkpoint` | scraper_checkpoint.json | Progress file |
-| `--delay` | 2.0 | Seconds between requests (increase if blocked) |
-| `--batch-size` | 50 | Save progress every N pincodes |
-| `--visible` | off | Show Chrome window |
-| `--test` | off | Quick test with 3 pincodes per state |
+| `--state` | required | State name or `list` |
+| `--workers` | 5 | Parallel Chrome browsers |
+| `--batch-size` | 100 | Save every N new records |
+| `--test` | off | 2 pincodes per district only |
+
+### orchestrator.py (multi-state)
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--all` | | Run all 36 states/UTs |
+| `--states` | | Space-separated state names |
+| `--resume` | | Resume queue, retry failed states |
+| `--status` | | Print queue status |
+| `--workers` | 3 | Chrome browsers per state |
+| `--batch-size` | 100 | Save every N new records |
+| `--test` | off | 2 pincodes per district only |
 
 ---
 
-## Time Estimates
+## Features
 
-| States | Pincodes | Estimated Time |
-|--------|----------|----------------|
-| Assam only | ~400 unique | 3–5 hours |
-| All 4 states | ~800 unique | 6–10 hours |
-| All 8 states | ~1,200 unique | 12–18 hours |
-
-> 💡 **Tip:** Run overnight. Use `--batch-size 50` so progress is saved frequently.
-> If interrupted, just rerun — it resumes automatically.
+- **All-India coverage**: ~20,000 pincodes across 36 states/UTs
+- **Per-state isolation**: Separate output, checkpoint, and log per state
+- **Auto-resume**: Skips already-completed pincodes on restart
+- **Smart deduplication**: Phone, GPS, or name+address fingerprinting
+- **CAPTCHA detection**: Detects blocks and waits before retrying
+- **Worker crash recovery**: Auto-restarts Chrome up to 3 times
+- **Periodic Chrome restart**: Prevents memory leaks on long runs
+- **Atomic saves**: `.bak` rotation prevents data loss
+- **Background-ready**: Logs to files, no interactive UI needed
 
 ---
 
@@ -134,28 +158,16 @@ Progress is saved every 50 pincodes automatically.
 ### "ChromeDriver not found"
 - Make sure Chrome browser is installed
 - `webdriver-manager` handles ChromeDriver automatically
-- If it fails, download manually: https://chromedriver.chromium.org/downloads
 
 ### Script runs but finds 0 results
-- Google may show a CAPTCHA — run with `--visible` to check
-- Increase `--delay` to `4.0` or `5.0`
-- Try running at a different time
+- Google may show a CAPTCHA — check the state log file
+- Increase workers delay or reduce workers
 
 ### Getting blocked / CAPTCHA
-- Increase delay: `--delay 5.0`
-- Use `--visible` mode — it looks less like a bot
-- Take a break for 30–60 minutes and retry
+- Reduce workers: `--workers 2`
+- Take a break and resume later with `--resume`
 
 ### "ModuleNotFoundError"
 ```bash
 pip install selenium webdriver-manager openpyxl pandas tqdm
 ```
-
----
-
-## Important Notes
-
-- This scraper respects Google's natural rate limits using delays between requests
-- Results per pincode vary — urban areas (Guwahati, Shillong) will have many results; remote rural pincodes may return 0
-- Duplicate businesses across pincodes are automatically removed
-- The script uses human-like delays and browser behavior to avoid blocks

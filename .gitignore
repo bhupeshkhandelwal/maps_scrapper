@@ -1,15 +1,11 @@
-# Output data
-*.xlsx
-*.xlsx.bak
-*.xlsx.tmp
+# Per-state output (Excel, checkpoints, logs)
+output/
+logs/
 
-# Checkpoint / runtime state
-scraper_checkpoint.json
-scraper_checkpoint.json.bak
-scraper_checkpoint.json.tmp
 
 # Excel temp/lock files
 ~$*
+*.xlsx.tmp
 
 # macOS
 .DS_Store

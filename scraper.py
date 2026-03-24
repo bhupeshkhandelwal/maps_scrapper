@@ -1,19 +1,18 @@
 """
-FAST FREE Google Maps Scraper – NE India Electric/Electronics Shops
-====================================================================
-NO API KEY. Runs parallel Chrome browsers → fast scraping.
+Google Maps Scraper – India Electric/Electronics Shops
+======================================================
+Core scraping module. Exposes run_state() for the orchestrator.
+Can also be run standalone for a single state.
 
-Run:
-    python scraper.py --states Assam
-    python scraper.py --states Assam Manipur Meghalaya Tripura
-    python scraper.py --states Assam --workers 3
-    python scraper.py --states Assam --test
+Standalone:
+    python scraper.py --state ASSAM --workers 3
+    python scraper.py --state ASSAM --test
 """
 
-import argparse
 import datetime
 import hashlib
 import json
+import logging
 import os
 import re
 import sys
@@ -23,10 +22,8 @@ import threading
 import queue
 import unicodedata
 
-import pandas as pd
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-from tqdm import tqdm
 
 try:
     from selenium import webdriver
@@ -35,113 +32,28 @@ try:
     from selenium.webdriver.common.by import By
     from selenium.webdriver.support.ui import WebDriverWait
     from selenium.webdriver.support import expected_conditions as EC
-    from selenium.common.exceptions import TimeoutException, NoSuchElementException, WebDriverException
+    from selenium.common.exceptions import (
+        TimeoutException, NoSuchElementException, WebDriverException,
+    )
     try:
         from webdriver_manager.chrome import ChromeDriverManager
         USE_MANAGER = True
     except ImportError:
         USE_MANAGER = False
 except ImportError:
-    print("❌  Selenium not installed. Run:  pip install -r requirements.txt")
+    print("Selenium not installed. Run:  pip install -r requirements.txt")
     sys.exit(1)
 
-# ── Pincode data ───────────────────────────────────────────────────────────────
-PINCODES = {
-    "Assam": [
-        ("Kamrup Metro (Guwahati)", list(range(781001, 781039))),
-        ("Kamrup Rural",            list(range(781101, 781173))),
-        ("Sonitpur (Tezpur)",       list(range(784001, 784101)) + [784145, 784150, 784160, 784170, 784175, 784180]),
-        ("Dibrugarh",               list(range(786001, 786020)) + list(range(786100, 786110)) + list(range(786150, 786195))),
-        ("Jorhat",                  list(range(785001, 785020)) + list(range(785100, 785115)) + list(range(785150, 785171))),
-        ("Nagaon",                  list(range(782001, 782010)) + list(range(782100, 782150)) + list(range(782160, 782186))),
-        ("Sivasagar",               list(range(785640, 785701))),
-        ("Tinsukia",                list(range(786601, 786693))),
-        ("Cachar (Silchar)",        list(range(788001, 788030)) + list(range(788100, 788130)) + list(range(788150, 788167))),
-        ("Karimganj",               list(range(788710, 788760)) + list(range(788800, 788832))),
-        ("Barpeta",                 list(range(781301, 781353))),
-        ("Nalbari",                 list(range(781335, 781383))),
-        ("Darrang",                 list(range(784100, 784120)) + list(range(784500, 784515))),
-        ("Golaghat",                list(range(785601, 785636))),
-        ("Dhubri",                  list(range(783301, 783400))),
-        ("Kokrajhar",               list(range(783346, 783381))),
-        ("Goalpara",                list(range(783101, 783136))),
-        ("Lakhimpur",               list(range(787001, 787090))),
-        ("Dhemaji",                 list(range(787057, 787111))),
-    ],
-    "Manipur": [
-        ("Imphal West",   list(range(795001, 795011))),
-        ("Imphal East",   list(range(795001, 795016))),
-        ("Thoubal",       list(range(795101, 795143))),
-        ("Bishnupur",     list(range(795126, 795135))),
-        ("Senapati",      [795106] + list(range(795140, 795151))),
-        ("Churachandpur", list(range(795128, 795147))),
-        ("Chandel",       list(range(795106, 795116))),
-        ("Ukhrul",        list(range(795145, 795151))),
-        ("Jiribam",       list(range(795106, 795116))),
-        ("Kakching",      list(range(795103, 795106))),
-    ],
-    "Meghalaya": [
-        ("East Khasi Hills (Shillong)", list(range(793001, 793023))),
-        ("West Khasi Hills",            list(range(793100, 793123))),
-        ("Ri Bhoi",                     list(range(793101, 793123))),
-        ("East Jaintia Hills",          list(range(793150, 793201))),
-        ("West Jaintia Hills",          list(range(793150, 793176))),
-        ("East Garo Hills",             list(range(794001, 794060)) + list(range(794101, 794116))),
-        ("West Garo Hills",             list(range(794001, 794071))),
-        ("South Garo Hills",            list(range(794108, 794116))),
-    ],
-    "Tripura": [
-        ("West Tripura (Agartala)", list(range(799001, 799101))),
-        ("Gomati",                  list(range(799200, 799291))),
-        ("South Tripura",           list(range(799141, 799191))),
-        ("North Tripura",           list(range(799264, 799291))),
-        ("Dhalai",                  list(range(799251, 799281))),
-        ("Khowai",                  list(range(799200, 799251))),
-        ("Sipahijala",              list(range(799101, 799146))),
-    ],
-    "Arunachal Pradesh": [
-        ("Itanagar",  list(range(791001, 791015))),
-        ("Tawang",    list(range(790001, 790010))),
-        ("Changlang", list(range(792001, 792010))),
-        ("Lohit",     list(range(792100, 792132))),
-    ],
-    "Nagaland": [
-        ("Kohima",     list(range(797001, 797060))),
-        ("Dimapur",    list(range(797112, 797116))),
-        ("Mokokchung", list(range(798001, 798102))),
-        ("Tuensang",   list(range(798600, 798631))),
-        ("Zunheboto",  list(range(798508, 798600))),
-    ],
-    "Sikkim": [
-        ("East Sikkim",  list(range(737101, 737136))),
-        ("West Sikkim",  list(range(737111, 737122))),
-        ("North Sikkim", list(range(737116, 737121))),
-        ("South Sikkim", list(range(737126, 737136))),
-    ],
-    "Mizoram": [
-        ("Aizawl",   list(range(796001, 796092))),
-        ("Lunglei",  list(range(796701, 796792))),
-        ("Champhai", list(range(796321, 796442))),
-        ("Kolasib",  list(range(796081, 796092))),
-    ],
-}
+from config import COLUMNS, SEARCH_QUERIES
 
-SEARCH_QUERIES = ["electric shop", "electrical store", "electronics shop"]
-COLUMNS = ["Name", "Address", "Phone", "Website", "Google Maps Link",
-           "Business Type", "Latitude", "Longitude", "Pincode",
-           "State", "District", "Search Query", "Scraped At"]
-
-# ═══════════════════════════════════════════════════════════════════
-# FIX 1 — SMART DEDUPLICATION
-# Old: name + pincode  → missed same shop across multiple pincodes
-# New: phone OR gps OR name+address fingerprint (MD5 hash)
-# ═══════════════════════════════════════════════════════════════════
+# ── Deduplication ─────────────────────────────────────────────────
 
 def normalize(text: str) -> str:
     if not text:
         return ""
     text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
     return re.sub(r'[^a-z0-9]', '', text.lower().strip())
+
 
 def make_fingerprint(name: str, phone: str, lat: str, lng: str, address: str) -> str:
     norm_phone = re.sub(r'\D', '', phone or '')
@@ -160,11 +72,11 @@ def make_fingerprint(name: str, phone: str, lat: str, lng: str, address: str) ->
 
     return hashlib.md5(key.encode()).hexdigest()
 
-# ═══════════════════════════════════════════════════════════════════
-# FIX 2 — CAPTCHA DETECTION
-# Old: silently returned 0 results during blocks, no warning
-# New: detects captcha, logs it, waits 60s before retrying
-# ═══════════════════════════════════════════════════════════════════
+
+# ── CAPTCHA detection ─────────────────────────────────────────────
+
+CAPTCHA_DELAYS = [60, 120, 300, 600]
+
 
 def is_captcha(driver) -> bool:
     try:
@@ -175,11 +87,8 @@ def is_captcha(driver) -> bool:
     except Exception:
         return False
 
-# ═══════════════════════════════════════════════════════════════════
-# FIX 3 — WEBSITE URL CLEANING
-# Old: stored messy Google redirect URLs like maps.google.com/url?q=...
-# New: extracts the real website URL
-# ═══════════════════════════════════════════════════════════════════
+
+# ── URL helpers ───────────────────────────────────────────────────
 
 def clean_website(url: str) -> str:
     if not url:
@@ -188,6 +97,7 @@ def clean_website(url: str) -> str:
         m = re.search(r'[?&]q=([^&]+)', url)
         return m.group(1) if m else url
     return url
+
 
 def extract_coords(url: str):
     m = re.search(r'@(-?\d+\.\d+),(-?\d+\.\d+)', url)
@@ -198,7 +108,8 @@ def extract_coords(url: str):
         return m2.group(1), m2.group(2)
     return "", ""
 
-# ── Chrome driver ──────────────────────────────────────────────────
+
+# ── Chrome driver ─────────────────────────────────────────────────
 
 def create_driver(worker_id: int = 0) -> webdriver.Chrome:
     opts = Options()
@@ -216,25 +127,28 @@ def create_driver(worker_id: int = 0) -> webdriver.Chrome:
     opts.add_argument(
         f"user-agent=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_{worker_id}) "
         "AppleWebKit/537.36 (KHTML, like Gecko) "
-        f"Chrome/12{worker_id}.0.6422.{60+worker_id} Safari/537.36"
+        f"Chrome/12{worker_id}.0.6422.{60 + worker_id} Safari/537.36"
     )
     if USE_MANAGER:
         service = Service(ChromeDriverManager().install())
         return webdriver.Chrome(service=service, options=opts)
     return webdriver.Chrome(options=opts)
 
-# ── Scraping ───────────────────────────────────────────────────────
 
-def scrape_search_results(driver, query: str, pincode: int, state: str) -> list:
+# ── Scraping ──────────────────────────────────────────────────────
+
+def scrape_search_results(driver, query: str, pincode: int, state: str,
+                          logger: logging.Logger = None) -> list:
     url = (f"https://www.google.com/maps/search/"
            f"{query.replace(' ', '+')}+{pincode}+{state.replace(' ', '+')}+India")
+    log = logger or logging.getLogger(__name__)
     results = []
     try:
         driver.get(url)
         time.sleep(random.uniform(2, 3))
 
         if is_captcha(driver):
-            print(f"\n  ⚠️  CAPTCHA on search {query} {pincode} — waiting 60s...")
+            log.warning(f"CAPTCHA on search {query} {pincode} — waiting 60s")
             time.sleep(60)
             return []
 
@@ -260,15 +174,18 @@ def scrape_search_results(driver, query: str, pincode: int, state: str) -> list:
                         pass
                 lat, lng = extract_coords(href)
                 if name.strip() and len(name.strip()) > 2:
-                    results.append({"name": name.strip(), "href": href, "lat": lat, "lng": lng})
+                    results.append({"name": name.strip(), "href": href,
+                                    "lat": lat, "lng": lng})
             except Exception:
                 continue
     except WebDriverException as e:
-        print(f"\n  [WARN] search error {query} {pincode}: {str(e)[:60]}")
+        log.warning(f"Search error {query} {pincode}: {str(e)[:60]}")
     return results
 
 
-def scrape_place_detail(driver, href: str) -> dict:
+def scrape_place_detail(driver, href: str,
+                        logger: logging.Logger = None) -> dict:
+    log = logger or logging.getLogger(__name__)
     detail = {"address": "", "phone": "", "website": "",
               "business_type": "", "maps_link": href, "lat": "", "lng": ""}
     if not href:
@@ -278,7 +195,7 @@ def scrape_place_detail(driver, href: str) -> dict:
         time.sleep(random.uniform(1.5, 2.5))
 
         if is_captcha(driver):
-            print(f"\n  ⚠️  CAPTCHA on detail page — waiting 60s...")
+            log.warning("CAPTCHA on detail page — waiting 60s")
             time.sleep(60)
             return detail
 
@@ -316,18 +233,21 @@ def scrape_place_detail(driver, href: str) -> dict:
             detail["lat"], detail["lng"] = lat, lng
 
     except WebDriverException as e:
-        print(f"\n  [WARN] detail error: {str(e)[:60]}")
+        log.warning(f"Detail error: {str(e)[:60]}")
     return detail
 
-# ═══════════════════════════════════════════════════════════════════
-# FIX 4 — WORKER CRASH RECOVERY
-# Old: crashed worker silently died, reducing parallelism
-# New: auto-restarts Chrome up to 3 times before giving up
-# ═══════════════════════════════════════════════════════════════════
+
+# ── Worker with periodic Chrome restart ───────────────────────────
+
+RESTART_EVERY = 500  # restart Chrome every N tasks to prevent memory leaks
+
 
 def worker_fn(worker_id, task_queue, result_list, fp_lock, seen_fps,
-              done_keys, done_lock, progress_counter, progress_lock, stop_event):
+              done_keys, done_lock, progress_counter, progress_lock,
+              stop_event, logger):
+    log = logger or logging.getLogger(__name__)
     MAX_RETRIES = 3
+
     for attempt in range(MAX_RETRIES):
         driver = None
         try:
@@ -335,6 +255,7 @@ def worker_fn(worker_id, task_queue, result_list, fp_lock, seen_fps,
             driver.execute_script(
                 "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
 
+            task_count = 0
             while not stop_event.is_set():
                 try:
                     task = task_queue.get(timeout=10)
@@ -351,21 +272,23 @@ def worker_fn(worker_id, task_queue, result_list, fp_lock, seen_fps,
                             progress_counter[0] += 1
                         continue
 
-                places = scrape_search_results(driver, query, pincode, state)
+                places = scrape_search_results(driver, query, pincode, state, log)
                 time.sleep(random.uniform(0.5, 1.2))
 
                 for place in places:
-                    pre_fp = make_fingerprint(place["name"], "", place["lat"], place["lng"], "")
+                    pre_fp = make_fingerprint(
+                        place["name"], "", place["lat"], place["lng"], "")
                     with fp_lock:
                         if pre_fp in seen_fps:
                             continue
 
-                    detail = scrape_place_detail(driver, place["href"])
+                    detail = scrape_place_detail(driver, place["href"], log)
                     time.sleep(random.uniform(0.5, 1.0))
 
                     fp = make_fingerprint(
                         place["name"], detail.get("phone", ""),
-                        detail.get("lat", place["lat"]), detail.get("lng", place["lng"]),
+                        detail.get("lat", place["lat"]),
+                        detail.get("lng", place["lng"]),
                         detail.get("address", ""))
 
                     with fp_lock:
@@ -402,14 +325,26 @@ def worker_fn(worker_id, task_queue, result_list, fp_lock, seen_fps,
 
                 task_queue.task_done()
 
+                # Periodic Chrome restart to prevent memory leaks
+                task_count += 1
+                if task_count % RESTART_EVERY == 0:
+                    log.info(f"Worker {worker_id}: restarting Chrome after {task_count} tasks")
+                    driver.quit()
+                    time.sleep(2)
+                    driver = create_driver(worker_id)
+                    driver.execute_script(
+                        "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
+
             break  # clean exit
 
         except WebDriverException as e:
-            print(f"\n  ⚠️  Worker {worker_id} crashed (attempt {attempt+1}/{MAX_RETRIES}): {str(e)[:80]}")
+            log.warning(
+                f"Worker {worker_id} crashed (attempt {attempt + 1}/{MAX_RETRIES}): "
+                f"{str(e)[:80]}")
             if attempt < MAX_RETRIES - 1:
                 time.sleep(5 * (attempt + 1))
             else:
-                print(f"  ❌  Worker {worker_id} permanently failed")
+                log.error(f"Worker {worker_id} permanently failed")
         finally:
             if driver:
                 try:
@@ -418,32 +353,33 @@ def worker_fn(worker_id, task_queue, result_list, fp_lock, seen_fps,
                     pass
                 driver = None
 
-# ═══════════════════════════════════════════════════════════════════
-# FIX 5 — SAFE CHECKPOINT (atomic write + .bak rotation)
-# FIX 6 — FINGERPRINTS PERSISTED in checkpoint
-# ═══════════════════════════════════════════════════════════════════
 
-def load_checkpoint(path: str) -> dict:
+# ── Checkpoint ────────────────────────────────────────────────────
+
+def load_checkpoint(path: str, logger: logging.Logger = None) -> dict:
+    log = logger or logging.getLogger(__name__)
     for p in [path, path + ".bak"]:
         if os.path.exists(p):
             try:
                 with open(p) as f:
                     data = json.load(f)
                 if p.endswith(".bak"):
-                    print(f"  ⚠️  Loaded from backup: {p}")
+                    log.warning(f"Loaded from backup: {p}")
                 return data
             except Exception:
                 continue
     return {"done_keys": [], "rows": [], "fingerprints": []}
 
+
 def save_checkpoint(path: str, done_keys: set, rows: list, fingerprints: set):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
         json.dump({
-            "done_keys":    list(done_keys),
-            "rows":         rows,
-            "fingerprints": list(fingerprints),
-            "saved_at":     datetime.datetime.now().isoformat(),
+            "done_keys":     list(done_keys),
+            "rows":          rows,
+            "fingerprints":  list(fingerprints),
+            "saved_at":      datetime.datetime.now().isoformat(),
             "total_records": len(rows),
         }, f)
     if os.path.exists(path):
@@ -452,14 +388,13 @@ def save_checkpoint(path: str, done_keys: set, rows: list, fingerprints: set):
         os.rename(path, path + ".bak")
     os.rename(tmp, path)
 
-# ═══════════════════════════════════════════════════════════════════
-# FIX 7 — APPEND-ONLY EXCEL (never rewrites existing rows)
-# FIX 8 — ATOMIC EXCEL SAVE (tmp → rename, keeps .bak)
-# ═══════════════════════════════════════════════════════════════════
+
+# ── Excel ─────────────────────────────────────────────────────────
 
 def _border():
     s = Side(style="thin", color="B8CCE4")
     return Border(left=s, right=s, top=s, bottom=s)
+
 
 COL_WIDTHS = {
     "Name": 30, "Address": 45, "Phone": 18, "Website": 34,
@@ -468,9 +403,10 @@ COL_WIDTHS = {
     "District": 24, "Search Query": 18, "Scraped At": 18,
 }
 
-def _write_headers(ws):
-    ws.merge_cells(f"A1:{chr(64+len(COLUMNS))}1")
-    ws["A1"] = "NE India – Electric / Electronics Shops  |  Google Maps"
+
+def _write_headers(ws, state: str = "India"):
+    ws.merge_cells(f"A1:{chr(64 + len(COLUMNS))}1")
+    ws["A1"] = f"{state} – Electric / Electronics Shops  |  Google Maps"
     ws["A1"].font = Font(name="Arial", bold=True, size=13, color="FFFFFF")
     ws["A1"].fill = PatternFill("solid", start_color="1F4E79")
     ws["A1"].alignment = Alignment(horizontal="center", vertical="center")
@@ -484,10 +420,14 @@ def _write_headers(ws):
     ws.row_dimensions[2].height = 22
     ws.freeze_panes = "A3"
     for col, h in enumerate(COLUMNS, 1):
-        ws.column_dimensions[chr(64+col)].width = COL_WIDTHS.get(h, 16)
+        ws.column_dimensions[chr(64 + col)].width = COL_WIDTHS.get(h, 16)
 
-def append_to_excel(new_rows: list, output_path: str):
+
+def append_to_excel(new_rows: list, output_path: str, state: str = "India",
+                    logger: logging.Logger = None):
     from openpyxl import load_workbook
+    log = logger or logging.getLogger(__name__)
+    os.makedirs(os.path.dirname(output_path), exist_ok=True)
     tmp_path = output_path + ".tmp"
 
     if os.path.exists(output_path):
@@ -495,12 +435,12 @@ def append_to_excel(new_rows: list, output_path: str):
             wb = load_workbook(output_path)
             ws = wb["Results"] if "Results" in wb.sheetnames else wb.active
         except Exception:
-            print("  ⚠️  Excel corrupt — rebuilding (data safe in checkpoint)")
+            log.warning("Excel corrupt — rebuilding (data safe in checkpoint)")
             wb = Workbook(); ws = wb.active
-            ws.title = "Results"; _write_headers(ws)
+            ws.title = "Results"; _write_headers(ws, state)
     else:
         wb = Workbook(); ws = wb.active
-        ws.title = "Results"; _write_headers(ws)
+        ws.title = "Results"; _write_headers(ws, state)
 
     next_row = max(ws.max_row + 1, 3)
     for offset, row in enumerate(new_rows):
@@ -522,16 +462,15 @@ def append_to_excel(new_rows: list, output_path: str):
         c.font = Font(name="Arial", bold=True, color="FFFFFF")
         c.fill = PatternFill("solid", start_color="1F4E79")
     for r, (k, v) in enumerate([
-        ("Total Records",     total_data_rows),
-        ("Last Updated",      datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
-        ("Batch Size",        len(new_rows)),
+        ("Total Records",  total_data_rows),
+        ("Last Updated",   datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+        ("Batch Size",     len(new_rows)),
     ], 2):
         ws2.cell(row=r, column=1, value=k).font = Font(name="Arial", bold=True, size=10)
         ws2.cell(row=r, column=2, value=v).font = Font(name="Arial", size=10)
     ws2.column_dimensions["A"].width = 24
     ws2.column_dimensions["B"].width = 28
 
-    # Atomic save
     wb.save(tmp_path)
     if os.path.exists(output_path + ".bak"):
         os.remove(output_path + ".bak")
@@ -539,119 +478,130 @@ def append_to_excel(new_rows: list, output_path: str):
         os.rename(output_path, output_path + ".bak")
     os.rename(tmp_path, output_path)
 
-# ── Main ───────────────────────────────────────────────────────────
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--states",     nargs="+", default=["Assam"])
-    parser.add_argument("--output",     default="NE_Electric_Shops.xlsx")
-    parser.add_argument("--checkpoint", default="scraper_checkpoint.json")
-    parser.add_argument("--workers",    type=int, default=5)
-    parser.add_argument("--batch-size", type=int, default=100,
-                        help="Append to Excel every N new records (default: 100)")
-    parser.add_argument("--test",       action="store_true",
-                        help="Test: 2 pincodes per state only")
-    args = parser.parse_args()
+# ═══════════════════════════════════════════════════════════════════
+# run_state() — scrape a single state end-to-end
+# ═══════════════════════════════════════════════════════════════════
 
-    target_states = list(PINCODES.keys()) if "all" in args.states else args.states
-    invalid = [s for s in target_states if s not in PINCODES]
-    if invalid:
-        print(f"[ERROR] Unknown: {invalid}. Valid: {list(PINCODES.keys())}")
-        sys.exit(1)
+def run_state(state: str, pincodes_for_state: list,
+              checkpoint_path: str, excel_path: str,
+              workers: int = 5, batch_size: int = 100,
+              test: bool = False, logger: logging.Logger = None):
+    """
+    Scrape one state.
 
-    checkpoint = load_checkpoint(args.checkpoint)
-    done_keys  = set(checkpoint.get("done_keys", []))
-    rows       = checkpoint.get("rows", [])
-    seen_fps   = set(checkpoint.get("fingerprints", []))
+    Args:
+        state: State name (e.g. "MAHARASHTRA")
+        pincodes_for_state: [(district, [pincodes...]), ...]
+        checkpoint_path: Path to state checkpoint JSON
+        excel_path: Path to state Excel output
+        workers: Number of parallel Chrome browsers
+        batch_size: Save to Excel every N new records
+        test: If True, only scrape 2 pincodes per district
+        logger: Logger instance
+    """
+    log = logger or logging.getLogger(__name__)
+
+    checkpoint = load_checkpoint(checkpoint_path, log)
+    done_keys = set(checkpoint.get("done_keys", []))
+    rows = checkpoint.get("rows", [])
+    seen_fps = set(checkpoint.get("fingerprints", []))
 
     # Rebuild fingerprints if missing (upgrade from old checkpoint)
     if not seen_fps and rows:
-        print(f"  🔄  Rebuilding {len(rows)} fingerprints from existing records...")
+        log.info(f"Rebuilding {len(rows)} fingerprints from existing records")
         for r in rows:
             seen_fps.add(make_fingerprint(
-                r.get("Name",""), r.get("Phone",""),
-                r.get("Latitude",""), r.get("Longitude",""), r.get("Address","")))
-        print(f"  ✅  Done — {len(seen_fps)} fingerprints loaded")
+                r.get("Name", ""), r.get("Phone", ""),
+                r.get("Latitude", ""), r.get("Longitude", ""),
+                r.get("Address", "")))
+        log.info(f"Done — {len(seen_fps)} fingerprints loaded")
 
     all_tasks = []
-    for state in target_states:
-        for district, pincodes in PINCODES[state]:
-            pins = pincodes[:2] if args.test else pincodes
-            for pincode in pins:
-                for query in SEARCH_QUERIES:
-                    all_tasks.append((state, district, pincode, query))
+    for district, pincodes in pincodes_for_state:
+        pins = pincodes[:2] if test else pincodes
+        for pincode in pins:
+            for q in SEARCH_QUERIES:
+                all_tasks.append((state, district, pincode, q))
 
     total_tasks = len(all_tasks)
     pending = [t for t in all_tasks if f"{t[0]}|{t[2]}|{t[3]}" not in done_keys]
 
-    print(f"\n🗺  States         : {', '.join(target_states)}")
-    print(f"📮  Total tasks    : {total_tasks:,}  ({total_tasks//3:,} pincodes × 3 queries)")
-    print(f"✅  Already done   : {total_tasks - len(pending):,}")
-    print(f"⏳  Remaining      : {len(pending):,}")
-    print(f"📊  Records so far : {len(rows):,}")
-    print(f"🔐  Dedup keys     : {len(seen_fps):,}")
-    print(f"🚀  Workers        : {args.workers} parallel Chrome browsers")
-    est = len(pending) * 50 / args.workers / 60
-    print(f"⏱  Est. time      : ~{est/60:.1f} hrs  ({est:.0f} mins)")
-    print(f"\nStarting {args.workers} Chrome browsers...\n")
+    log.info(f"State: {state}")
+    log.info(f"Total tasks: {total_tasks:,} ({total_tasks // 3:,} pincodes x 3 queries)")
+    log.info(f"Already done: {total_tasks - len(pending):,}")
+    log.info(f"Remaining: {len(pending):,}")
+    log.info(f"Records so far: {len(rows):,}")
+    log.info(f"Workers: {workers}")
 
-    task_q           = queue.Queue()
-    result_list      = rows
-    fp_lock          = threading.Lock()
-    done_lock        = threading.Lock()
-    progress_lock    = threading.Lock()
-    save_lock        = threading.Lock()
-    stop_event       = threading.Event()
+    if not pending:
+        log.info(f"State {state} already complete — skipping")
+        return len(rows)
+
+    task_q = queue.Queue()
+    result_list = rows
+    fp_lock = threading.Lock()
+    done_lock = threading.Lock()
+    progress_lock = threading.Lock()
+    save_lock = threading.Lock()
+    stop_event = threading.Event()
     progress_counter = [0]
-    last_saved_rec   = [len(rows)]
-    last_progress    = [0]
+    last_saved_rec = [len(rows)]
+    last_progress_log = [time.time()]
 
     for task in pending:
         task_q.put(task)
 
-    pbar = tqdm(total=len(pending), desc="Overall", ncols=85, unit="task")
-
     def progress_watcher():
         while not stop_event.is_set():
-            time.sleep(3)
+            time.sleep(5)
             with progress_lock:
                 current = progress_counter[0]
-            delta = current - last_progress[0]
-            if delta > 0:
-                pbar.update(delta)
-                last_progress[0] = current
+
+            # Log progress every 2 minutes
+            now = time.time()
+            if now - last_progress_log[0] >= 120:
+                pct = current / len(pending) * 100 if pending else 100
+                with fp_lock:
+                    rec_count = len(result_list)
+                log.info(
+                    f"Progress: {current}/{len(pending)} tasks "
+                    f"({pct:.1f}%), {rec_count:,} records")
+                last_progress_log[0] = now
 
             with fp_lock:
                 total_rec = len(result_list)
             new_count = total_rec - last_saved_rec[0]
 
-            if new_count >= args.batch_size:
+            if new_count >= batch_size:
                 with save_lock:
                     with fp_lock:
                         rows_snap = list(result_list)
-                        fps_snap  = set(seen_fps)
+                        fps_snap = set(seen_fps)
                     with done_lock:
                         dk_snap = set(done_keys)
                     new_only = rows_snap[last_saved_rec[0]:]
                     if new_only:
-                        append_to_excel(new_only, args.output)
-                    save_checkpoint(args.checkpoint, dk_snap, rows_snap, fps_snap)
+                        append_to_excel(new_only, excel_path, state, log)
+                    save_checkpoint(checkpoint_path, dk_snap, rows_snap, fps_snap)
                     last_saved_rec[0] = len(rows_snap)
-                    pbar.write(
-                        f"  💾  +{len(new_only)} appended "
-                        f"| Total: {len(rows_snap):,} records "
-                        f"| Tasks done: {current:,}"
-                    )
+                    log.info(
+                        f"Saved: +{len(new_only)} appended | "
+                        f"Total: {len(rows_snap):,} records | "
+                        f"Tasks done: {current:,}")
 
     watcher = threading.Thread(target=progress_watcher, daemon=True)
     watcher.start()
 
+    log.info(f"Starting {workers} Chrome browsers for {state}")
+
     threads = []
-    for wid in range(args.workers):
+    for wid in range(workers):
         t = threading.Thread(
             target=worker_fn,
             args=(wid, task_q, result_list, fp_lock, seen_fps,
-                  done_keys, done_lock, progress_counter, progress_lock, stop_event),
+                  done_keys, done_lock, progress_counter, progress_lock,
+                  stop_event, log),
             daemon=True,
         )
         t.start()
@@ -662,24 +612,73 @@ def main():
         for t in threads:
             t.join()
     except KeyboardInterrupt:
-        print("\n⚠️  Interrupted — saving now...")
+        log.warning("Interrupted — saving now")
         stop_event.set()
     finally:
         stop_event.set()
-        pbar.close()
+        time.sleep(1)  # let watcher flush
+
         with fp_lock:
             rows_final = list(result_list)
-            fps_final  = set(seen_fps)
+            fps_final = set(seen_fps)
         with done_lock:
             dk_final = set(done_keys)
+
         final_new = rows_final[last_saved_rec[0]:]
         if final_new:
-            append_to_excel(final_new, args.output)
-        save_checkpoint(args.checkpoint, dk_final, rows_final, fps_final)
-        print(f"\n🏁  Finished!")
-        print(f"📊  Total records  : {len(rows_final):,}")
-        print(f"📁  Excel file     : {args.output}")
-        print(f"💾  Checkpoint     : {args.checkpoint}")
+            append_to_excel(final_new, excel_path, state, log)
+        save_checkpoint(checkpoint_path, dk_final, rows_final, fps_final)
+
+        log.info(f"State {state} done — {len(rows_final):,} total records")
+
+    return len(rows_final)
+
+
+# ── Standalone CLI ────────────────────────────────────────────────
+
+def main():
+    import argparse
+    from config import load_pincodes, state_checkpoint_path, state_excel_path
+    from config import state_log_path, setup_logger, list_all_states
+
+    parser = argparse.ArgumentParser(
+        description="Google Maps scraper for electric/electronics shops")
+    parser.add_argument("--state", required=True,
+                        help="State name (e.g. ASSAM) or 'list' to show all")
+    parser.add_argument("--workers", type=int, default=5)
+    parser.add_argument("--batch-size", type=int, default=100)
+    parser.add_argument("--test", action="store_true",
+                        help="Test: 2 pincodes per district only")
+    args = parser.parse_args()
+
+    if args.state.lower() == "list":
+        print("Available states:")
+        for s in list_all_states():
+            print(f"  {s}")
+        return
+
+    all_pincodes = load_pincodes(states=[args.state])
+    if args.state not in all_pincodes:
+        print(f"Unknown state: {args.state}")
+        print(f"Use --state list to see all available states")
+        sys.exit(1)
+
+    log = setup_logger(
+        f"scraper.{args.state}",
+        state_log_path(args.state),
+    )
+
+    run_state(
+        state=args.state,
+        pincodes_for_state=all_pincodes[args.state],
+        checkpoint_path=state_checkpoint_path(args.state),
+        excel_path=state_excel_path(args.state),
+        workers=args.workers,
+        batch_size=args.batch_size,
+        test=args.test,
+        logger=log,
+    )
+
 
 if __name__ == "__main__":
     main()
