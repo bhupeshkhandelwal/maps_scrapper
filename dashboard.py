@@ -186,6 +186,20 @@ def api_stop():
     return jsonify({"status": "stop_requested"})
 
 
+@app.route("/api/reset", methods=["POST"])
+def api_reset():
+    """Reset the queue so all states can be re-run."""
+    with _status_lock:
+        if _run_status["running"]:
+            return jsonify({"error": "Stop the scraper first"}), 409
+
+    if os.path.exists(QUEUE_FILE):
+        os.remove(QUEUE_FILE)
+    if os.path.exists(QUEUE_FILE + ".bak"):
+        os.remove(QUEUE_FILE + ".bak")
+    return jsonify({"status": "queue_reset"})
+
+
 @app.route("/api/logs/<state>")
 def api_logs(state):
     """Get last N lines of a state's log."""

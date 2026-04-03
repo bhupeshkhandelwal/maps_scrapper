@@ -609,6 +609,21 @@ def run_state(state: str, pincodes_for_state: list,
     watcher = threading.Thread(target=progress_watcher, daemon=True)
     watcher.start()
 
+    # Verify Chrome works before launching all workers
+    log.info("Verifying Chrome/chromedriver setup...")
+    try:
+        test_driver = create_driver(0)
+        test_driver.get("https://www.google.com/maps")
+        time.sleep(2)
+        test_driver.quit()
+        log.info("Chrome verification passed")
+    except Exception as e:
+        log.error(f"Chrome verification FAILED: {e}")
+        raise RuntimeError(
+            f"Chrome/chromedriver not working: {str(e)[:200]}. "
+            "Install Chrome and ensure chromedriver is compatible."
+        )
+
     log.info(f"Starting {workers} Chrome browsers for {state}")
 
     threads = []
@@ -646,6 +661,15 @@ def run_state(state: str, pincodes_for_state: list,
         save_checkpoint(checkpoint_path, dk_final, rows_final, fps_final)
 
         log.info(f"State {state} done — {len(rows_final):,} total records")
+
+    # If we had tasks but completed 0, workers likely all crashed
+    with progress_lock:
+        tasks_completed = progress_counter[0]
+    if tasks_completed == 0 and len(pending) > 0:
+        log.error(f"State {state}: 0 tasks completed out of {len(pending)} — all workers likely crashed")
+        raise RuntimeError(
+            f"All workers crashed for {state}: 0/{len(pending)} tasks completed, 0 records scraped"
+        )
 
     return len(rows_final)
 

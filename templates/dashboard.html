@@ -332,6 +332,7 @@
       <button class="btn-start" id="btnStart" onclick="startScraper()">Start</button>
       <button class="btn-resume" id="btnResume" onclick="resumeScraper()">Resume</button>
       <button class="btn-stop" id="btnStop" onclick="stopScraper()" style="display:none">Stop</button>
+      <button class="btn-stop" id="btnReset" onclick="resetQueue()" style="font-size:12px;padding:6px 14px;background:var(--muted)">Reset Queue</button>
     </div>
   </div>
 
@@ -557,6 +558,18 @@ async function stopScraper() {
     else showToast(data.error, 'error');
   } catch (e) {
     showToast('Failed to stop', 'error');
+  }
+}
+
+async function resetQueue() {
+  if (!confirm('Reset queue? This clears completed/failed status so all states can be re-run.')) return;
+  try {
+    const res = await fetch(`${API}/api/reset`, { method: 'POST' });
+    const data = await res.json();
+    if (res.ok) showToast('Queue reset — select states and start again', 'success');
+    else showToast(data.error, 'error');
+  } catch (e) {
+    showToast('Failed to reset', 'error');
   }
 }
 

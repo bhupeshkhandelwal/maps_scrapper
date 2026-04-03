@@ -230,6 +230,8 @@ def main():
                        help="Specific states to scrape")
     group.add_argument("--resume", action="store_true",
                        help="Resume from existing queue (retry failed)")
+    group.add_argument("--reset", action="store_true",
+                       help="Clear queue and re-run all states fresh")
     group.add_argument("--status", action="store_true",
                        help="Show current queue status")
 
@@ -243,6 +245,18 @@ def main():
 
     if args.status:
         print_status()
+        return
+
+    if args.reset:
+        # Only wipes the queue tracking file (pending/completed/failed status).
+        # Does NOT delete any scraped data, checkpoints, or Excel files.
+        # When states re-run, they resume from their per-state checkpoint.
+        if os.path.exists(QUEUE_FILE):
+            os.remove(QUEUE_FILE)
+        if os.path.exists(QUEUE_FILE + ".bak"):
+            os.remove(QUEUE_FILE + ".bak")
+        print("Queue reset (scraped data & checkpoints are untouched).")
+        print("Run with --all to start fresh.")
         return
 
     if args.resume:
