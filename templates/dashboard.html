@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Maps Scraper Dashboard</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --surface: #1a1d27;
+    --surface2: #232733;
+    --border: #2d3140;
+    --text: #e1e4ed;
+    --muted: #7c8298;
+    --accent: #4f8ff7;
+    --accent-hover: #3a7be0;
+    --green: #34d399;
+    --red: #f87171;
+    --yellow: #fbbf24;
+    --orange: #fb923c;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.5;
+  }
+
+  .container { max-width: 1400px; margin: 0 auto; padding: 20px; }
+
+  /* Header */
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 0;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 24px;
+  }
+  .header h1 { font-size: 20px; font-weight: 600; }
+  .header h1 span { color: var(--accent); }
+  .runner-badge {
+    padding: 6px 14px;
+    border-radius: 20px;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .runner-badge.running { background: rgba(52,211,153,0.15); color: var(--green); }
+  .runner-badge.stopped { background: rgba(124,130,152,0.15); color: var(--muted); }
+
+  /* Stats row */
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 12px;
+    margin-bottom: 24px;
+  }
+  .stat-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  .stat-card .label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+  .stat-card .value { font-size: 28px; font-weight: 700; margin-top: 4px; }
+  .stat-card .value.green { color: var(--green); }
+  .stat-card .value.yellow { color: var(--yellow); }
+  .stat-card .value.red { color: var(--red); }
+  .stat-card .value.accent { color: var(--accent); }
+
+  /* Controls panel */
+  .controls {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 20px;
+    margin-bottom: 24px;
+  }
+  .controls h2 { font-size: 15px; font-weight: 600; margin-bottom: 16px; }
+
+  .control-row {
+    display: flex;
+    gap: 12px;
+    align-items: flex-end;
+    flex-wrap: wrap;
+  }
+  .control-group { display: flex; flex-direction: column; gap: 4px; }
+  .control-group label { font-size: 12px; color: var(--muted); }
+  .control-group select,
+  .control-group input {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 13px;
+    min-width: 80px;
+  }
+  .control-group select { min-width: 280px; }
+  .control-group select[multiple] { height: 120px; }
+
+  button {
+    padding: 8px 20px;
+    border: none;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.15s;
+  }
+  .btn-start { background: var(--accent); color: #fff; }
+  .btn-start:hover { background: var(--accent-hover); }
+  .btn-start:disabled { background: var(--border); color: var(--muted); cursor: not-allowed; }
+  .btn-stop { background: var(--red); color: #fff; }
+  .btn-stop:hover { background: #ef4444; }
+  .btn-resume { background: var(--orange); color: #fff; }
+  .btn-resume:hover { background: #f97316; }
+  .btn-test { background: var(--yellow); color: #000; }
+
+  .checkbox-row { display: flex; align-items: center; gap: 6px; padding-top: 20px; }
+  .checkbox-row input[type="checkbox"] { accent-color: var(--accent); }
+  .checkbox-row label { font-size: 13px; color: var(--muted); }
+
+  /* State table */
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    margin-bottom: 24px;
+    overflow: hidden;
+  }
+  .panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--border);
+  }
+  .panel-header h2 { font-size: 15px; font-weight: 600; }
+
+  .filter-tabs { display: flex; gap: 4px; }
+  .filter-tab {
+    padding: 4px 12px;
+    border-radius: 4px;
+    font-size: 12px;
+    cursor: pointer;
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid transparent;
+  }
+  .filter-tab.active { background: var(--surface2); color: var(--text); border-color: var(--border); }
+
+  table { width: 100%; border-collapse: collapse; }
+  th {
+    text-align: left;
+    padding: 10px 16px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    border-bottom: 1px solid var(--border);
+  }
+  td {
+    padding: 10px 16px;
+    font-size: 13px;
+    border-bottom: 1px solid var(--border);
+  }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: rgba(79,143,247,0.04); }
+
+  .status-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: 6px;
+  }
+  .status-dot.completed { background: var(--green); }
+  .status-dot.in_progress { background: var(--yellow); animation: pulse 1.5s infinite; }
+  .status-dot.pending { background: var(--muted); }
+  .status-dot.failed { background: var(--red); }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+  }
+
+  .dl-btn {
+    padding: 4px 10px;
+    font-size: 11px;
+    background: rgba(79,143,247,0.15);
+    color: var(--accent);
+    border-radius: 4px;
+    text-decoration: none;
+    border: none;
+    cursor: pointer;
+  }
+  .dl-btn:hover { background: rgba(79,143,247,0.25); }
+  .dl-btn:disabled, .dl-btn.disabled {
+    background: rgba(124,130,152,0.1);
+    color: var(--muted);
+    cursor: not-allowed;
+    pointer-events: none;
+  }
+
+  .error-text { color: var(--red); font-size: 12px; }
+
+  /* Log viewer */
+  .log-viewer {
+    background: #0a0c10;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 16px;
+    font-family: 'SF Mono', 'Cascadia Code', 'Fira Code', monospace;
+    font-size: 12px;
+    line-height: 1.6;
+    max-height: 350px;
+    overflow-y: auto;
+    margin: 16px;
+    color: #9ca3af;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .log-viewer .log-error { color: var(--red); }
+  .log-viewer .log-warn { color: var(--yellow); }
+  .log-viewer .log-info { color: #60a5fa; }
+
+  .log-controls {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    padding: 0 20px 12px;
+  }
+  .log-controls select {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 6px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+  }
+  .log-controls .auto-scroll { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    padding: 12px 20px;
+    border-radius: 8px;
+    font-size: 13px;
+    z-index: 1000;
+    animation: slideIn 0.3s ease;
+    display: none;
+  }
+  .toast.error { background: rgba(248,113,113,0.15); border: 1px solid var(--red); color: var(--red); }
+  .toast.success { background: rgba(52,211,153,0.15); border: 1px solid var(--green); color: var(--green); }
+  @keyframes slideIn { from { transform: translateY(20px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+
+  /* Table scrollable */
+  .table-wrap { max-height: 500px; overflow-y: auto; }
+
+  /* Responsive */
+  @media (max-width: 768px) {
+    .control-row { flex-direction: column; }
+    .control-group select { min-width: 100%; }
+    .stats { grid-template-columns: repeat(2, 1fr); }
+  }
+</style>
+</head>
+<body>
+
+<div class="container">
+  <!-- Header -->
+  <div class="header">
+    <h1><span>Maps</span> Scraper Dashboard</h1>
+    <div class="runner-badge stopped" id="runnerBadge">Idle</div>
+  </div>
+
+  <!-- Stats -->
+  <div class="stats">
+    <div class="stat-card">
+      <div class="label">Total States</div>
+      <div class="value accent" id="statTotal">0</div>
+    </div>
+    <div class="stat-card">
+      <div class="label">Completed</div>
+      <div class="value green" id="statCompleted">0</div>
+    </div>
+    <div class="stat-card">
+      <div class="label">In Progress</div>
+      <div class="value yellow" id="statProgress">-</div>
+    </div>
+    <div class="stat-card">
+      <div class="label">Pending</div>
+      <div class="value" id="statPending">0</div>
+    </div>
+    <div class="stat-card">
+      <div class="label">Failed</div>
+      <div class="value red" id="statFailed">0</div>
+    </div>
+    <div class="stat-card">
+      <div class="label">Total Records</div>
+      <div class="value green" id="statRecords">0</div>
+    </div>
+  </div>
+
+  <!-- Controls -->
+  <div class="controls">
+    <h2>Scraper Controls</h2>
+    <div class="control-row">
+      <div class="control-group">
+        <label>Select States</label>
+        <select id="stateSelect" multiple></select>
+      </div>
+      <div class="control-group">
+        <label>Workers</label>
+        <input type="number" id="workers" value="3" min="1" max="10">
+      </div>
+      <div class="control-group">
+        <label>Batch Size</label>
+        <input type="number" id="batchSize" value="100" min="10" max="500">
+      </div>
+      <div class="checkbox-row">
+        <input type="checkbox" id="testMode">
+        <label for="testMode">Test mode (2 pincodes/district)</label>
+      </div>
+      <button class="btn-start" id="btnStart" onclick="startScraper()">Start</button>
+      <button class="btn-resume" id="btnResume" onclick="resumeScraper()">Resume</button>
+      <button class="btn-stop" id="btnStop" onclick="stopScraper()" style="display:none">Stop</button>
+    </div>
+  </div>
+
+  <!-- States Table -->
+  <div class="panel">
+    <div class="panel-header">
+      <h2>State Progress</h2>
+      <div class="filter-tabs">
+        <div class="filter-tab active" data-filter="all" onclick="setFilter('all')">All</div>
+        <div class="filter-tab" data-filter="in_progress" onclick="setFilter('in_progress')">Running</div>
+        <div class="filter-tab" data-filter="completed" onclick="setFilter('completed')">Done</div>
+        <div class="filter-tab" data-filter="failed" onclick="setFilter('failed')">Failed</div>
+        <div class="filter-tab" data-filter="pending" onclick="setFilter('pending')">Pending</div>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>State</th>
+            <th>Status</th>
+            <th>Records</th>
+            <th>Tasks Done</th>
+            <th>Last Saved</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="stateTable"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Log Viewer -->
+  <div class="panel">
+    <div class="panel-header">
+      <h2>Live Logs</h2>
+    </div>
+    <div class="log-controls">
+      <select id="logSelect" onchange="switchLog()">
+        <option value="orchestrator">Orchestrator</option>
+      </select>
+      <div class="auto-scroll">
+        <input type="checkbox" id="autoScroll" checked>
+        <label for="autoScroll">Auto-scroll</label>
+      </div>
+    </div>
+    <div class="log-viewer" id="logViewer">Waiting for logs...</div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const API = '';
+let currentFilter = 'all';
+let allStatesData = {};
+let logInterval = null;
+
+// ── State select ─────────────────────────────────────
+async function loadStates() {
+  try {
+    const res = await fetch(`${API}/api/states`);
+    const states = await res.json();
+    const sel = document.getElementById('stateSelect');
+    sel.innerHTML = '';
+    states.forEach(s => {
+      const opt = document.createElement('option');
+      opt.value = s.name;
+      opt.textContent = `${s.name} (${s.pincodes} pins, ${s.districts} dist)`;
+      sel.appendChild(opt);
+    });
+  } catch (e) {
+    showToast('Failed to load states', 'error');
+  }
+}
+
+// ── Status polling ───────────────────────────────────
+async function refreshStatus() {
+  try {
+    const res = await fetch(`${API}/api/status`);
+    const data = await res.json();
+    const q = data.queue;
+    const runner = data.runner;
+
+    // Runner badge
+    const badge = document.getElementById('runnerBadge');
+    if (runner.running) {
+      badge.textContent = 'Running';
+      badge.className = 'runner-badge running';
+      document.getElementById('btnStart').style.display = 'none';
+      document.getElementById('btnResume').style.display = 'none';
+      document.getElementById('btnStop').style.display = '';
+    } else {
+      badge.textContent = 'Idle';
+      badge.className = 'runner-badge stopped';
+      document.getElementById('btnStart').style.display = '';
+      document.getElementById('btnResume').style.display = '';
+      document.getElementById('btnStop').style.display = 'none';
+    }
+
+    // Stats
+    const allStates = Object.keys(data.states);
+    const totalRecords = Object.values(data.states).reduce((s, v) => s + (v.records || 0), 0);
+    document.getElementById('statTotal').textContent = allStates.length || '-';
+    document.getElementById('statCompleted').textContent = q.completed.length;
+    document.getElementById('statProgress').textContent = q.in_progress || '-';
+    document.getElementById('statPending').textContent = q.pending.length;
+    document.getElementById('statFailed').textContent = Object.keys(q.failed).length;
+    document.getElementById('statRecords').textContent = totalRecords.toLocaleString();
+
+    // Store and render table
+    allStatesData = data.states;
+    renderTable();
+
+    // Update log select
+    updateLogSelect(allStates);
+  } catch (e) {
+    // Silent fail on poll
+  }
+}
+
+function renderTable() {
+  const tbody = document.getElementById('stateTable');
+  const entries = Object.entries(allStatesData)
+    .filter(([_, v]) => currentFilter === 'all' || v.status === currentFilter)
+    .sort((a, b) => {
+      const order = { in_progress: 0, failed: 1, pending: 2, completed: 3 };
+      return (order[a[1].status] || 9) - (order[b[1].status] || 9);
+    });
+
+  if (entries.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:30px">No states to display</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = entries.map(([state, d]) => {
+    const savedAt = d.saved_at ? new Date(d.saved_at).toLocaleString() : '-';
+    const errorHtml = d.error ? `<br><span class="error-text">${escHtml(d.error)}</span>` : '';
+    const dlBtn = d.has_excel
+      ? `<a class="dl-btn" href="/api/download/${encodeURIComponent(state)}">Download</a>`
+      : `<span class="dl-btn disabled">No file</span>`;
+    const logBtn = d.has_log
+      ? `<button class="dl-btn" onclick="viewLog('${escAttr(state)}')">Logs</button>`
+      : '';
+    return `<tr>
+      <td><strong>${escHtml(state)}</strong></td>
+      <td><span class="status-dot ${d.status}"></span>${statusLabel(d.status)}${errorHtml}</td>
+      <td>${(d.records || 0).toLocaleString()}</td>
+      <td>${(d.tasks_done || 0).toLocaleString()}</td>
+      <td style="color:var(--muted);font-size:12px">${savedAt}</td>
+      <td>${dlBtn} ${logBtn}</td>
+    </tr>`;
+  }).join('');
+}
+
+function statusLabel(s) {
+  return { completed: 'Completed', in_progress: 'Running', pending: 'Pending', failed: 'Failed' }[s] || s;
+}
+
+function setFilter(f) {
+  currentFilter = f;
+  document.querySelectorAll('.filter-tab').forEach(el => {
+    el.classList.toggle('active', el.dataset.filter === f);
+  });
+  renderTable();
+}
+
+// ── Controls ─────────────────────────────────────────
+async function startScraper() {
+  const sel = document.getElementById('stateSelect');
+  const states = Array.from(sel.selectedOptions).map(o => o.value);
+  if (!states.length) { showToast('Select at least one state', 'error'); return; }
+
+  const body = {
+    states,
+    workers: parseInt(document.getElementById('workers').value),
+    batch_size: parseInt(document.getElementById('batchSize').value),
+    test: document.getElementById('testMode').checked,
+  };
+
+  try {
+    const res = await fetch(`${API}/api/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (res.ok) {
+      showToast(`Started for ${data.states.length} states`, 'success');
+    } else {
+      showToast(data.error, 'error');
+    }
+  } catch (e) {
+    showToast('Failed to start scraper', 'error');
+  }
+}
+
+async function resumeScraper() {
+  try {
+    const res = await fetch(`${API}/api/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        resume: true,
+        workers: parseInt(document.getElementById('workers').value),
+        batch_size: parseInt(document.getElementById('batchSize').value),
+        test: document.getElementById('testMode').checked,
+      }),
+    });
+    const data = await res.json();
+    if (res.ok) showToast('Resumed scraper', 'success');
+    else showToast(data.error, 'error');
+  } catch (e) {
+    showToast('Failed to resume', 'error');
+  }
+}
+
+async function stopScraper() {
+  try {
+    const res = await fetch(`${API}/api/stop`, { method: 'POST' });
+    const data = await res.json();
+    if (res.ok) showToast('Stop requested — will finish current state', 'success');
+    else showToast(data.error, 'error');
+  } catch (e) {
+    showToast('Failed to stop', 'error');
+  }
+}
+
+// ── Logs ─────────────────────────────────────────────
+function updateLogSelect(states) {
+  const sel = document.getElementById('logSelect');
+  const current = sel.value;
+  const opts = ['orchestrator', ...states];
+  const existing = new Set(Array.from(sel.options).map(o => o.value));
+  opts.forEach(s => {
+    if (!existing.has(s)) {
+      const opt = document.createElement('option');
+      opt.value = s;
+      opt.textContent = s === 'orchestrator' ? 'Orchestrator' : s;
+      sel.appendChild(opt);
+    }
+  });
+  sel.value = current;
+}
+
+function viewLog(state) {
+  const sel = document.getElementById('logSelect');
+  sel.value = state;
+  switchLog();
+  document.getElementById('logViewer').scrollIntoView({ behavior: 'smooth' });
+}
+
+function switchLog() {
+  fetchLogs();
+}
+
+async function fetchLogs() {
+  const sel = document.getElementById('logSelect').value;
+  const url = sel === 'orchestrator'
+    ? `${API}/api/logs/orchestrator?lines=200`
+    : `${API}/api/logs/${encodeURIComponent(sel)}?lines=200`;
+
+  try {
+    const res = await fetch(url);
+    const data = await res.json();
+    const viewer = document.getElementById('logViewer');
+
+    if (!data.lines || data.lines.length === 0) {
+      viewer.innerHTML = '<span style="color:var(--muted)">No logs yet...</span>';
+      return;
+    }
+
+    viewer.innerHTML = data.lines.map(line => {
+      let cls = '';
+      if (/\[ERROR\]/i.test(line)) cls = 'log-error';
+      else if (/\[WARN/i.test(line)) cls = 'log-warn';
+      else if (/\[INFO\]/i.test(line)) cls = 'log-info';
+      return `<div class="${cls}">${escHtml(line)}</div>`;
+    }).join('');
+
+    if (document.getElementById('autoScroll').checked) {
+      viewer.scrollTop = viewer.scrollHeight;
+    }
+  } catch (e) {
+    // Silent
+  }
+}
+
+// ── Helpers ──────────────────────────────────────────
+function escHtml(s) {
+  const d = document.createElement('div');
+  d.textContent = s;
+  return d.innerHTML;
+}
+function escAttr(s) { return s.replace(/'/g, "\\'"); }
+
+function showToast(msg, type) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.className = `toast ${type}`;
+  el.style.display = 'block';
+  setTimeout(() => { el.style.display = 'none'; }, 4000);
+}
+
+// ── Init ─────────────────────────────────────────────
+loadStates();
+refreshStatus();
+setInterval(refreshStatus, 3000);
+setInterval(fetchLogs, 5000);
+</script>
+
+</body>
+</html>

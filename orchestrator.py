@@ -117,7 +117,12 @@ def print_status():
 
 
 def run_orchestrator(states: list, workers: int = 3, batch_size: int = 100,
-                     test: bool = False, resume: bool = False):
+                     test: bool = False, resume: bool = False,
+                     stop_event=None):
+    """
+    Run scraper state-by-state.
+    stop_event: optional threading.Event — set it to gracefully stop between states.
+    """
     ensure_dirs(LOGS_DIR)
     log = setup_logger("orchestrator", os.path.join(LOGS_DIR, "orchestrator.log"))
 
@@ -144,6 +149,11 @@ def run_orchestrator(states: list, workers: int = 3, batch_size: int = 100,
     all_pincodes = load_pincodes()
 
     while q["pending"]:
+        if stop_event and stop_event.is_set():
+            log.info("Stop requested — saving queue and exiting")
+            save_queue(q)
+            return
+
         state = q["pending"].pop(0)
         q["in_progress"] = state
         save_queue(q)

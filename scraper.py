@@ -111,6 +111,22 @@ def extract_coords(url: str):
 
 # ── Chrome driver ─────────────────────────────────────────────────
 
+# Cache chromedriver path so workers don't race on download/unzip
+_driver_path = None
+_driver_lock = threading.Lock()
+
+
+def _get_driver_path():
+    global _driver_path
+    if _driver_path and os.path.exists(_driver_path):
+        return _driver_path
+    with _driver_lock:
+        if _driver_path and os.path.exists(_driver_path):
+            return _driver_path
+        _driver_path = ChromeDriverManager().install()
+        return _driver_path
+
+
 def create_driver(worker_id: int = 0) -> webdriver.Chrome:
     opts = Options()
     opts.add_argument("--headless=new")
@@ -130,7 +146,7 @@ def create_driver(worker_id: int = 0) -> webdriver.Chrome:
         f"Chrome/12{worker_id}.0.6422.{60 + worker_id} Safari/537.36"
     )
     if USE_MANAGER:
-        service = Service(ChromeDriverManager().install())
+        service = Service(_get_driver_path())
         return webdriver.Chrome(service=service, options=opts)
     return webdriver.Chrome(options=opts)
 
