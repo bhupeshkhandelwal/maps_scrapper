@@ -47,9 +47,10 @@ def state_log_path(state: str) -> str:
 
 def setup_logger(name: str, log_file: str = None, level=logging.INFO) -> logging.Logger:
     logger = logging.getLogger(name)
-    if logger.handlers:
-        return logger
     logger.setLevel(level)
+
+    # Clear old handlers to avoid stale file handles on re-runs
+    logger.handlers.clear()
 
     fmt = logging.Formatter(
         "%(asctime)s [%(levelname)s] %(message)s", datefmt="%Y-%m-%d %H:%M:%S"
