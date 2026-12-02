@@ -10,7 +10,7 @@
     "dist": "electron-builder --publish never"
   },
   "build": {
-    "appId": "com.mapsscraper.app",
+    "appId": "com.mapsscraper.desktop",
     "productName": "Maps Scraper",
     "files": [
       "main.js",

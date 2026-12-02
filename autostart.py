@@ -5,7 +5,7 @@ import sys
 
 from config import APP_NAME, FROZEN
 
-_LABEL = "com.mapsscraper.app"
+_LABEL = "com.mapsscraper.desktop"
 _PLIST = os.path.expanduser(f"~/Library/LaunchAgents/{_LABEL}.plist")
 _WIN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
