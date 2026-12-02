@@ -111,6 +111,14 @@ function forceKill() {
   } catch { /* ignore */ }
 }
 
+// Only ever hand http(s) links to the OS — never file:, custom-protocol or other schemes.
+function openSafe(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol === 'https:' || u.protocol === 'http:') shell.openExternal(u.toString());
+  } catch { /* ignore malformed URLs */ }
+}
+
 // ── window ───────────────────────────────────────────────────────
 function createWindow() {
   win = new BrowserWindow({
@@ -123,9 +131,11 @@ function createWindow() {
   win.loadURL(base());
 
   const origin = new URL(base()).origin;
-  win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.setWindowOpenHandler(({ url }) => { openSafe(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => {
-    if (new URL(url).origin !== origin) { e.preventDefault(); shell.openExternal(url); }
+    let other = true;
+    try { other = new URL(url).origin !== origin; } catch { /* malformed: block */ }
+    if (other) { e.preventDefault(); openSafe(url); }
   });
 
   // Closing the window hides it — scraping continues in the tray.
