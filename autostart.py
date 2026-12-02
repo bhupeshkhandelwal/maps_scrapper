@@ -12,6 +12,9 @@ _WIN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 def _command() -> list:
     """Command line that starts the app."""
+    launcher = os.environ.get("MAPSSCRAPER_LAUNCHER")  # set by the desktop shell
+    if launcher:
+        return [launcher, "--background"]
     if FROZEN:
         return [sys.executable, "--background"]
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "app.py")

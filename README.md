@@ -7,23 +7,26 @@ Scrapes Google Maps for electric and electronics shops across all Indian states 
 
 ## Desktop app (Mac + Windows)
 
-The app runs in the background with a **system-tray / menu-bar icon**. Open the
-dashboard from the tray, pick states / districts / pincodes / queries, press Start,
-then close the browser tab — scraping continues. It only stops when you choose
-**Quit** from the tray icon (progress is saved; the next launch can continue).
+A native window (Electron) around the dashboard, with a **system-tray / menu-bar icon**.
+Pick states / districts / pincodes / queries, press Start, then close the window —
+scraping continues in the tray. It only stops when you choose **Quit** from the tray
+(progress is saved; the next launch can continue).
 
-- Requires **Google Chrome** installed on the laptop (the chromedriver is fetched automatically).
-- Tray menu: Open Dashboard · status · Launch at login · Quit.
+- Requires **Google Chrome** installed on the laptop (chromedriver is fetched automatically).
 - Dashboard **Settings**: output folder, hide Chrome windows (headless), auto-continue on start, launch at login.
-- Data lives in `~/Library/Application Support/MapsScraper` (Mac) or `%APPDATA%\MapsScraper` (Windows); Excel output goes to the folder chosen in Settings.
-- If the laptop sleeps, scraping may pause; if a state shows *failed* after waking, press **Resume**.
-- Unsigned build: on Mac use right-click → Open (or System Settings → Privacy & Security → Open Anyway); on Windows choose “More info → Run anyway”. Drag the app into Applications before first launch.
-- Mac builds match the build machine's CPU (Apple Silicon vs Intel); build on each type or use a universal2 Python.
+- Data: `~/Library/Application Support/MapsScraper` (Mac) / `%APPDATA%\MapsScraper` (Windows). If the app won't start, see `backend.log` in the `Maps Scraper` folder next to it.
+- Unsigned build: Windows → “More info → Run anyway”; Mac → right-click → Open (or Privacy & Security → Open Anyway). The first launch can take a minute while macOS scans the app.
+- Mac builds match the build machine's CPU (Apple Silicon build does not run on Intel Macs).
+- Sleep may pause scraping; if a state shows *failed* after waking, press **Resume**.
 
-Run from source: `pip install -r requirements.txt && python app.py`
+Architecture: `desktop/` (Electron: window, tray, lifecycle) starts `backend.py` (Flask dashboard + scraper, packaged with PyInstaller) and shuts it down gracefully on Quit.
 
-Build installers (PyInstaller cannot cross-compile — build on each OS):
-`./build_mac.sh` → `dist/MapsScraper.dmg` · `build_windows.bat` → `dist\MapsScraper\MapsScraper.exe`
+Build (PyInstaller/Electron can't cross-compile — use the GitHub Action *Build installers*, or build locally):
+```bash
+pip install -r requirements-build.txt && pyinstaller MapsScraper.spec --noconfirm   # -> dist/backend
+cd desktop && npm ci && npm run dist                                                 # -> desktop/dist/
+```
+Dev run: build the backend once, then `cd desktop && npm start`.
 
 ---
 
@@ -100,10 +103,11 @@ python scraper.py --state MAHARASHTRA             # single state auto-resumes
 
 ```
 mapsdata/
-  app.py              # Tray app entry (dashboard server + background scraper)
+  backend.py          # Headless backend entry (started by the desktop shell)
+  desktop/            # Electron shell (window, tray, installer config)
   dashboard.py        # Flask dashboard / API
   autostart.py        # Launch-at-login (LaunchAgent / Registry)
-  MapsScraper.spec    # PyInstaller build
+  MapsScraper.spec    # PyInstaller build of the backend
   scraper.py          # Core scraping module
   orchestrator.py     # State queue manager (runs states one-by-one)
   config.py           # Shared config, logging, pincode loader

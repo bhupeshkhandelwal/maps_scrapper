@@ -1,0 +1,53 @@
+{
+  "name": "maps-scraper",
+  "productName": "Maps Scraper",
+  "version": "1.0.0",
+  "description": "Google Maps business scraper — desktop app",
+  "main": "main.js",
+  "author": "Maps Scraper",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --publish never"
+  },
+  "build": {
+    "appId": "com.mapsscraper.app",
+    "productName": "Maps Scraper",
+    "files": [
+      "main.js",
+      "assets/**"
+    ],
+    "extraResources": [
+      {
+        "from": "../dist/backend",
+        "to": "backend"
+      }
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.productivity",
+      "identity": null
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "runAfterFinish": true
+    },
+    "dmg": {
+      "title": "Maps Scraper"
+    },
+    "afterPack": "scripts/adhoc-sign.js"
+  },
+  "devDependencies": {
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0"
+  }
+}
