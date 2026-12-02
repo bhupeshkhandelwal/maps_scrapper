@@ -333,6 +333,33 @@
   .btn-small.muted { background: var(--surface2); color: var(--muted); border: 1px solid var(--border); }
 
   /* Responsive */
+  /* Area picker */
+  .picker { background: var(--surface2); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-bottom: 16px; }
+  .picker-top { display: flex; gap: 8px; margin-bottom: 10px; }
+  .picker-top input { flex: 1; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; font-size: 13px; }
+  .picker-cols { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+  .pk-col { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; min-width: 0; }
+  .pk-head { display: flex; justify-content: space-between; padding: 8px 10px; font-size: 12px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--border); }
+  .pk-actions a { color: var(--accent); cursor: pointer; font-weight: 500; }
+  .pk-list { height: 260px; overflow: auto; padding: 4px; }
+  .pk-row { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+  .pk-row:hover { background: var(--surface); }
+  .pk-row.focus { background: rgba(79,143,247,0.18); }
+  .pk-row .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pk-row .ct { font-size: 11px; color: var(--muted); }
+  .pk-pins { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 2px; padding: 4px; }
+  .pk-pins label { display: flex; align-items: center; gap: 5px; font-size: 12px; padding: 3px 4px; border-radius: 4px; cursor: pointer; }
+  .pk-pins label:hover { background: var(--surface); }
+  .pk-empty { color: var(--muted); font-size: 12px; padding: 12px; }
+  .pk-summary { margin: 10px 2px 6px; font-size: 13px; font-weight: 500; }
+  .pk-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .pk-chip { background: rgba(79,143,247,0.15); color: var(--accent); border-radius: 14px; padding: 2px 10px; font-size: 12px; cursor: pointer; }
+  .pk-paste { margin: 6px 0; font-size: 12px; }
+  .pk-paste summary { cursor: pointer; color: var(--muted); }
+  .pk-paste textarea { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px; margin: 6px 0; font-family: inherit; font-size: 12px; }
+  .picker .hint { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  @media (max-width: 900px) { .picker-cols { grid-template-columns: 1fr; } }
+
   /* Scope picker + settings */
   .scope-box { margin-top: 16px; }
   .scope-box details { background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; padding: 8px 12px; }
@@ -393,11 +420,32 @@
   <!-- Controls -->
   <div class="controls">
     <h2>Scraper Controls</h2>
-    <div class="control-row">
-      <div class="control-group">
-        <label>Select States</label>
-        <select id="stateSelect" multiple onchange="renderScope()"></select>
+
+    <!-- Area picker: state > district/city > pincode (built-in data) -->
+    <div class="picker">
+      <div class="picker-top">
+        <input type="text" id="pkSearch" placeholder="Search a state, district / city or pincode…" oninput="pkRender()">
+        <button class="btn-small accent" onclick="pkSelectAll()">Select all India</button>
+        <button class="btn-small muted" onclick="pkClear()">Clear all</button>
       </div>
+      <div class="picker-cols">
+        <div class="pk-col"><div class="pk-head">1. States</div><div class="pk-list" id="pkStates"></div></div>
+        <div class="pk-col"><div class="pk-head"><span id="pkDistTitle">2. Districts / cities</span>
+          <span class="pk-actions"><a onclick="pkToggleFocusState(true)">all</a> · <a onclick="pkToggleFocusState(false)">none</a></span></div>
+          <div class="pk-list" id="pkDistricts"></div></div>
+        <div class="pk-col"><div class="pk-head"><span id="pkPinTitle">3. Pincodes</span>
+          <span class="pk-actions"><a onclick="pkToggleFocusDistrict(true)">all</a> · <a onclick="pkToggleFocusDistrict(false)">none</a></span></div>
+          <div class="pk-list" id="pkPins"></div></div>
+      </div>
+      <div class="pk-summary" id="pkSummary">Nothing selected</div>
+      <div class="pk-chips" id="pkChips"></div>
+      <details class="pk-paste"><summary>Have a list of pincodes? Paste them</summary>
+        <textarea id="pkPaste" rows="2" placeholder="400001, 400002 560001 …"></textarea>
+        <button class="btn-small accent" onclick="pkPaste()">Add</button> <span class="hint" id="pkPasteMsg"></span>
+      </details>
+      <div class="hint">Nothing selected for a state = not scraped. Tick a whole state for everything in it, or narrow to districts / pincodes. The built-in data lists districts (the closest to cities); no file upload needed.</div>
+    </div>
+    <div class="control-row">
       <div class="control-group">
         <label>Workers</label>
         <input type="number" id="workers" value="3" min="1" max="10">
@@ -419,9 +467,6 @@
       <button class="btn-stop" id="btnStop" onclick="stopScraper()" style="display:none">Stop</button>
       <button class="btn-stop" id="btnReset" onclick="resetQueue()" style="font-size:12px;padding:6px 14px;background:var(--muted)">Reset Queue</button>
     </div>
-
-    <!-- Optional scope: districts / pincodes -->
-    <div class="scope-box" id="scopeBox"></div>
 
     <!-- Query Management -->
     <div class="query-section">
@@ -521,21 +566,127 @@ let currentQueries = [];
 let presets = {};
 
 // ── State select ─────────────────────────────────────
+// ── Area picker (state > district/city > pincode) ───
+let GEO = [];                 // [{name, districts:[{name, pins:[...]}]}]
+const SEL = new Set();        // "STATE|pincode"
+let pkFocusState = null, pkFocusDist = null;
+const pkKey = (s, p) => s + '|' + p;
+
 async function loadStates() {
   try {
-    const res = await fetch(`${API}/api/states`);
-    const states = await res.json();
-    const sel = document.getElementById('stateSelect');
-    sel.innerHTML = '';
-    states.forEach(s => {
-      const opt = document.createElement('option');
-      opt.value = s.name;
-      opt.textContent = `${s.name} (${s.pincodes} pins, ${s.districts} dist)`;
-      sel.appendChild(opt);
+    GEO = await (await fetch(`${API}/api/geo`)).json();
+    pkFocusState = GEO.length ? GEO[0].name : null;
+    pkRender();
+  } catch (e) { showToast('Failed to load states', 'error'); }
+}
+const pkState = (n) => GEO.find(s => s.name === n);
+function pkStatePins(st) { const out = []; st.districts.forEach(d => d.pins.forEach(p => out.push(p))); return out; }
+function pkCount(st, dist) {
+  const pins = dist ? dist.pins : pkStatePins(st);
+  const uniq = new Set(pins);
+  let n = 0; uniq.forEach(p => { if (SEL.has(pkKey(st.name, p))) n++; });
+  return { sel: n, total: uniq.size };
+}
+function pkTri(c) { return c.sel === 0 ? 'none' : c.sel === c.total ? 'all' : 'some'; }
+function pkSetPins(stName, pins, on) { pins.forEach(p => on ? SEL.add(pkKey(stName, p)) : SEL.delete(pkKey(stName, p))); }
+function pkQuery() { return document.getElementById('pkSearch').value.trim(); }
+
+function pkRender() {
+  const q = pkQuery(), ql = q.toLowerCase(), isNum = /^\d{3,6}$/.test(q);
+  const stMatch = (st) => !q ||
+    (isNum ? st.districts.some(d => d.pins.some(p => String(p).startsWith(q)))
+           : st.name.toLowerCase().includes(ql) || st.districts.some(d => d.name.toLowerCase().includes(ql)));
+  const states = GEO.filter(stMatch);
+  if (states.length && !states.some(s => s.name === pkFocusState)) pkFocusState = states[0].name;
+  const fs = pkState(pkFocusState);
+
+  // pane 1: states
+  const c1 = document.getElementById('pkStates');
+  c1.innerHTML = states.map(st => {
+    const c = pkCount(st);
+    return `<div class="pk-row ${st.name === pkFocusState ? 'focus' : ''}" onclick="pkFocus('${escAttr(st.name)}')">
+      <input type="checkbox" data-tri="${pkTri(c)}" ${c.sel === c.total ? 'checked' : ''} onclick="event.stopPropagation();pkToggleState('${escAttr(st.name)}', this.checked)">
+      <span class="nm">${escHtml(st.name)}</span><span class="ct">${c.sel ? c.sel + '/' : ''}${c.total}</span></div>`;
+  }).join('') || '<div class="pk-empty">No match</div>';
+
+  // pane 2: districts of the focused state
+  const dists = fs ? fs.districts.filter(d => !q || (isNum ? d.pins.some(p => String(p).startsWith(q))
+                                                       : d.name.toLowerCase().includes(ql) || fs.name.toLowerCase().includes(ql))) : [];
+  if (dists.length && !dists.some(d => d.name === pkFocusDist)) pkFocusDist = dists[0].name;
+  if (!dists.length) pkFocusDist = null;
+  document.getElementById('pkDistTitle').textContent = fs ? `2. Districts / cities — ${fs.name}` : '2. Districts / cities';
+  document.getElementById('pkDistricts').innerHTML = dists.map(d => {
+    const c = pkCount(fs, d);
+    return `<div class="pk-row ${d.name === pkFocusDist ? 'focus' : ''}" onclick="pkFocusD('${escAttr(d.name)}')">
+      <input type="checkbox" data-tri="${pkTri(c)}" ${c.sel === c.total ? 'checked' : ''} onclick="event.stopPropagation();pkToggleDist('${escAttr(d.name)}', this.checked)">
+      <span class="nm">${escHtml(d.name)}</span><span class="ct">${c.sel ? c.sel + '/' : ''}${c.total}</span></div>`;
+  }).join('') || '<div class="pk-empty">Pick a state</div>';
+
+  // pane 3: pincodes of the focused district
+  const fd = fs && fs.districts.find(d => d.name === pkFocusDist);
+  document.getElementById('pkPinTitle').textContent = fd ? `3. Pincodes — ${fd.name}` : '3. Pincodes';
+  const pins = fd ? [...new Set(fd.pins)].filter(p => !isNum || String(p).startsWith(q)) : [];
+  document.getElementById('pkPins').innerHTML = pins.length
+    ? `<div class="pk-pins">${pins.map(p => `<label><input type="checkbox" ${SEL.has(pkKey(fs.name, p)) ? 'checked' : ''} onchange="pkTogglePin(${p}, this.checked)"> ${p}</label>`).join('')}</div>`
+    : '<div class="pk-empty">Pick a district</div>';
+
+  document.querySelectorAll('.picker input[data-tri]').forEach(cb => { cb.indeterminate = cb.dataset.tri === 'some'; });
+  pkSummary();
+}
+
+function pkFocus(n) { pkFocusState = n; pkFocusDist = null; pkRender(); }
+function pkFocusD(n) { pkFocusDist = n; pkRender(); }
+function pkToggleState(n, on) { const st = pkState(n); pkSetPins(n, pkStatePins(st), on); pkRender(); }
+function pkToggleDist(n, on) { const st = pkState(pkFocusState); pkSetPins(st.name, st.districts.find(d => d.name === n).pins, on); pkRender(); }
+function pkTogglePin(p, on) { pkSetPins(pkFocusState, [p], on); pkRender(); }
+function pkToggleFocusState(on) { if (pkFocusState) pkToggleState(pkFocusState, on); }
+function pkToggleFocusDistrict(on) { if (pkFocusDist) pkToggleDist(pkFocusDist, on); }
+function pkSelectAll() { GEO.forEach(st => pkSetPins(st.name, pkStatePins(st), true)); pkRender(); }
+function pkClear() { SEL.clear(); pkRender(); }
+
+function pkPaste() {
+  const nums = (document.getElementById('pkPaste').value.match(/\d{6}/g) || []);
+  const idx = {};
+  GEO.forEach(st => st.districts.forEach(d => d.pins.forEach(p => { (idx[p] = idx[p] || new Set()).add(st.name); })));
+  let added = 0, missing = 0;
+  nums.forEach(n => { const sts = idx[n]; if (!sts) { missing++; return; } sts.forEach(s => { SEL.add(pkKey(s, n)); }); added++; });
+  document.getElementById('pkPasteMsg').textContent = `${added} added` + (missing ? `, ${missing} not in built-in data` : '');
+  pkRender();
+}
+
+// Whole state -> just the state; otherwise the districts/pincodes picked
+function pkPayload() {
+  const states = [], selection = {};
+  GEO.forEach(st => {
+    let total = 0, whole = true; const districts = [], pins = new Set();
+    st.districts.forEach(d => {
+      const c = pkCount(st, d);
+      if (!c.sel) { whole = false; return; }
+      total += c.sel;
+      if (c.sel === c.total) districts.push(d.name);
+      else { whole = false; new Set(d.pins).forEach(p => { if (SEL.has(pkKey(st.name, p))) pins.add(p); }); }
     });
-  } catch (e) {
-    showToast('Failed to load states', 'error');
-  }
+    if (!total) return;
+    states.push(st.name);
+    if (!whole) selection[st.name] = { districts, pincodes: [...pins] };
+  });
+  return { states, selection: Object.keys(selection).length ? selection : null };
+}
+
+function pkSummary() {
+  let nSt = 0, nDist = 0, nPin = 0; const chips = [];
+  GEO.forEach(st => {
+    const c = pkCount(st); if (!c.sel) return;
+    nSt++; nPin += c.sel;
+    let dn = 0; st.districts.forEach(d => { if (pkCount(st, d).sel) dn++; });
+    nDist += dn;
+    chips.push(`<span class="pk-chip" title="Remove" onclick="pkToggleState('${escAttr(st.name)}', false)">${escHtml(st.name)} · ${dn} dist · ${c.sel} pins ×</span>`);
+  });
+  const nq = Math.max(currentQueries.length, 1);
+  document.getElementById('pkSummary').textContent = nPin
+    ? `${nSt} state(s) · ${nDist} district(s) · ${nPin.toLocaleString()} pincodes → about ${(nPin * nq).toLocaleString()} searches (${nq} quer${nq === 1 ? 'y' : 'ies'})`
+    : 'Nothing selected';
+  document.getElementById('pkChips').innerHTML = chips.join('');
 }
 
 // ── Status polling ───────────────────────────────────
@@ -728,6 +879,7 @@ function clearQueries() {
 }
 
 function renderQueryTags() {
+  if (typeof pkSummary === 'function' && GEO.length) pkSummary();
   const container = document.getElementById('queryTags');
   if (!currentQueries.length) {
     container.innerHTML = '<span style="color:var(--muted);font-size:12px">Using default queries (electric shop, electrical store, electronics shop)</span>';
@@ -736,41 +888,6 @@ function renderQueryTags() {
   container.innerHTML = currentQueries.map((q, i) =>
     `<span class="query-tag">${escHtml(q)} <span class="remove" onclick="removeQuery(${i})">&times;</span></span>`
   ).join('');
-}
-
-// ── Scope (districts / pincodes) ─────────────────────
-const districtCache = {};
-async function renderScope() {
-  const states = Array.from(document.getElementById('stateSelect').selectedOptions).map(o => o.value);
-  const box = document.getElementById('scopeBox');
-  if (!states.length) { box.innerHTML = ''; return; }
-  // keep what the user already typed/ticked
-  const keep = readScope(true);
-  box.innerHTML = '<div class="hint">Optional: narrow to specific districts or pincodes. Leave empty to scrape the whole state.</div>' +
-    states.map((st, i) => `<details data-state="${escAttr(st)}"><summary>${escHtml(st)} — scope</summary>
-      <div class="district-grid" id="dg_${i}">Loading…</div>
-      <div class="hint">Extra pincodes (comma or space separated; any 6-digit pincode, even outside the list):</div>
-      <textarea rows="2" id="pc_${i}"></textarea></details>`).join('');
-  for (let i = 0; i < states.length; i++) {
-    const st = states[i];
-    try {
-      if (!districtCache[st]) districtCache[st] = await (await fetch(`${API}/api/districts/${encodeURIComponent(st)}`)).json();
-      const picked = new Set((keep[st] && keep[st].districts) || []);
-      document.getElementById(`dg_${i}`).innerHTML = districtCache[st].map(d =>
-        `<label><input type="checkbox" value="${escAttr(d.district)}" ${picked.has(d.district) ? 'checked' : ''}> ${escHtml(d.district)} (${d.pincodes.length})</label>`).join('');
-      if (keep[st] && keep[st].pincodes) document.getElementById(`pc_${i}`).value = keep[st].pincodes.join(', ');
-    } catch (e) { document.getElementById(`dg_${i}`).textContent = 'Failed to load districts'; }
-  }
-}
-function readScope(silent) {
-  const out = {};
-  document.querySelectorAll('#scopeBox details').forEach((d, i) => {
-    const districts = Array.from(d.querySelectorAll('input[type=checkbox]:checked')).map(c => c.value);
-    const raw = (d.querySelector('textarea') || {}).value || '';
-    const pincodes = (raw.match(/\d{6}/g) || []).map(Number);
-    if (districts.length || pincodes.length) out[d.dataset.state] = { districts, pincodes };
-  });
-  return out;
 }
 
 // ── Settings ─────────────────────────────────────────
@@ -799,9 +916,9 @@ async function openOutput() {
 
 // ── Controls ─────────────────────────────────────────
 async function startScraper() {
-  const sel = document.getElementById('stateSelect');
-  const states = Array.from(sel.selectedOptions).map(o => o.value);
-  if (!states.length) { showToast('Select at least one state', 'error'); return; }
+  const pk = pkPayload();
+  const states = pk.states;
+  if (!states.length) { showToast('Pick at least one state, district or pincode', 'error'); return; }
 
   const jobName = document.getElementById('jobName').value.trim();
   const body = {
@@ -811,7 +928,7 @@ async function startScraper() {
     test: document.getElementById('testMode').checked,
     queries: currentQueries.length ? currentQueries : null,
     job_name: jobName || null,
-    selection: Object.keys(readScope()).length ? readScope() : null,
+    selection: pk.selection,
   };
 
   try {

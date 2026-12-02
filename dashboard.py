@@ -150,6 +150,22 @@ def api_states():
     return jsonify(states)
 
 
+_geo_cache = None
+
+
+@app.route("/api/geo")
+def api_geo():
+    """Whole built-in hierarchy: states -> districts -> pincodes (for the picker)."""
+    global _geo_cache
+    if _geo_cache is None:
+        data = load_pincodes()
+        _geo_cache = [
+            {"name": s, "districts": [{"name": d, "pins": pins} for d, pins in data[s]]}
+            for s in sorted(data)
+        ]
+    return jsonify(_geo_cache)
+
+
 @app.route("/api/districts/<state>")
 def api_districts(state):
     """Districts and pincodes of one state (for narrowing the scope)."""

@@ -607,10 +607,14 @@ def run_state(state: str, pincodes_for_state: list,
         log.info(f"Done — {len(seen_fps)} fingerprints loaded")
 
     all_tasks = []
+    seen_tasks = set()
     for district, pincodes in pincodes_for_state:
         pins = pincodes[:2] if test else pincodes
         for pincode in pins:
             for q in search_queries:
+                if (pincode, q) in seen_tasks:   # same pincode listed under 2 districts
+                    continue
+                seen_tasks.add((pincode, q))
                 all_tasks.append((state, district, pincode, q))
 
     num_queries = len(search_queries)
