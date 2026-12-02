@@ -1,0 +1,36 @@
+name: Build installers
+
+on:
+  workflow_dispatch:      # Actions tab -> "Build installers" -> Run workflow
+  push:
+    tags: ["v*"]
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-build.txt
+      - run: pyinstaller MapsScraper.spec --noconfirm
+      - run: choco install innosetup -y --no-progress
+      - run: iscc installer.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MapsScraper-Windows-Setup
+          path: dist/MapsScraper-Setup.exe
+
+  mac:
+    runs-on: macos-latest   # Apple Silicon
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: bash build_mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MapsScraper-Mac-AppleSilicon
+          path: dist/MapsScraper.dmg

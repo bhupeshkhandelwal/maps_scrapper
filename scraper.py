@@ -40,11 +40,10 @@ try:
         USE_MANAGER = True
     except ImportError:
         USE_MANAGER = False
-except ImportError:
-    print("Selenium not installed. Run:  pip install -r requirements.txt")
-    sys.exit(1)
+except ImportError as _e:
+    raise ImportError("Selenium not installed. Run:  pip install -r requirements.txt") from _e
 
-from config import COLUMNS, SEARCH_QUERIES
+from config import COLUMNS, DEFAULT_QUERIES, replace_with_retry
 
 # ── Deduplication ─────────────────────────────────────────────────
 
@@ -114,6 +113,7 @@ def extract_coords(url: str):
 # Cache chromedriver path so workers don't race on download/unzip
 _driver_path = None
 _driver_lock = threading.Lock()
+_use_manager_fallback = False  # set once Selenium Manager fails
 
 
 def _get_driver_path():
@@ -127,10 +127,31 @@ def _get_driver_path():
         return _driver_path
 
 
-def create_driver(worker_id: int = 0) -> webdriver.Chrome:
+def _os_token() -> str:
+    if sys.platform == "win32":
+        return "Windows NT 10.0; Win64; x64"
+    if sys.platform == "darwin":
+        return "Macintosh; Intel Mac OS X 10_15_7"
+    return "X11; Linux x86_64"
+
+
+def _service(path: str = None):
+    kwargs = {}
+    if path:
+        kwargs["executable_path"] = path
+    if sys.platform == "win32":
+        # No flashing console window per chromedriver in windowed builds
+        kwargs["creation_flags"] = 0x08000000  # CREATE_NO_WINDOW
+    return Service(**kwargs)
+
+
+def create_driver(worker_id: int = 0, headless: bool = True) -> webdriver.Chrome:
+    global _use_manager_fallback
     opts = Options()
-    opts.add_argument("--headless=new")
-    opts.add_argument("--no-sandbox")
+    if headless:
+        opts.add_argument("--headless=new")
+    if sys.platform.startswith("linux"):
+        opts.add_argument("--no-sandbox")
     opts.add_argument("--disable-dev-shm-usage")
     opts.add_argument("--disable-blink-features=AutomationControlled")
     opts.add_experimental_option("excludeSwitches", ["enable-automation"])
@@ -141,14 +162,19 @@ def create_driver(worker_id: int = 0) -> webdriver.Chrome:
     opts.add_argument("--disable-extensions")
     opts.add_argument("--blink-settings=imagesEnabled=false")
     opts.add_argument(
-        f"user-agent=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_{worker_id}) "
+        f"user-agent=Mozilla/5.0 ({_os_token()}) "
         "AppleWebKit/537.36 (KHTML, like Gecko) "
         f"Chrome/12{worker_id}.0.6422.{60 + worker_id} Safari/537.36"
     )
-    if USE_MANAGER:
-        service = Service(_get_driver_path())
-        return webdriver.Chrome(service=service, options=opts)
-    return webdriver.Chrome(options=opts)
+    if not _use_manager_fallback:
+        # Selenium Manager (built in) finds/downloads a matching chromedriver
+        try:
+            return webdriver.Chrome(service=_service(), options=opts)
+        except WebDriverException:
+            if not USE_MANAGER:
+                raise
+            _use_manager_fallback = True
+    return webdriver.Chrome(service=_service(_get_driver_path()), options=opts)
 
 
 # ── Scraping ──────────────────────────────────────────────────────
@@ -260,14 +286,14 @@ RESTART_EVERY = 500  # restart Chrome every N tasks to prevent memory leaks
 
 def worker_fn(worker_id, task_queue, result_list, fp_lock, seen_fps,
               done_keys, done_lock, progress_counter, progress_lock,
-              stop_event, logger):
+              stop_event, logger, headless=True):
     log = logger or logging.getLogger(__name__)
     MAX_RETRIES = 3
 
     for attempt in range(MAX_RETRIES):
         driver = None
         try:
-            driver = create_driver(worker_id)
+            driver = create_driver(worker_id, headless)
             driver.execute_script(
                 "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
 
@@ -291,7 +317,11 @@ def worker_fn(worker_id, task_queue, result_list, fp_lock, seen_fps,
                 places = scrape_search_results(driver, query, pincode, state, log)
                 time.sleep(random.uniform(0.5, 1.2))
 
+                aborted = False
                 for place in places:
+                    if stop_event.is_set():
+                        aborted = True
+                        break
                     pre_fp = make_fingerprint(
                         place["name"], "", place["lat"], place["lng"], "")
                     with fp_lock:
@@ -334,6 +364,8 @@ def worker_fn(worker_id, task_queue, result_list, fp_lock, seen_fps,
                     with fp_lock:
                         result_list.append(row)
 
+                if aborted:
+                    break  # stopped mid-task: leave it un-done so it re-runs
                 with done_lock:
                     done_keys.add(key)
                 with progress_lock:
@@ -347,7 +379,7 @@ def worker_fn(worker_id, task_queue, result_list, fp_lock, seen_fps,
                     log.info(f"Worker {worker_id}: restarting Chrome after {task_count} tasks")
                     driver.quit()
                     time.sleep(2)
-                    driver = create_driver(worker_id)
+                    driver = create_driver(worker_id, headless)
                     driver.execute_script(
                         "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
 
@@ -399,10 +431,15 @@ def save_checkpoint(path: str, done_keys: set, rows: list, fingerprints: set):
             "total_records": len(rows),
         }, f)
     if os.path.exists(path):
-        if os.path.exists(path + ".bak"):
-            os.remove(path + ".bak")
-        os.rename(path, path + ".bak")
-    os.rename(tmp, path)
+        replace_with_retry(path, path + ".bak")
+    replace_with_retry(tmp, path)
+    # tiny sidecar so the dashboard doesn't have to parse the whole checkpoint
+    try:
+        with open(path + ".progress", "w", encoding="utf-8") as f:
+            json.dump({"records": len(rows), "tasks_done": len(done_keys),
+                       "saved_at": datetime.datetime.now().isoformat()}, f)
+    except OSError:
+        pass
 
 
 # ── Excel ─────────────────────────────────────────────────────────
@@ -420,9 +457,9 @@ COL_WIDTHS = {
 }
 
 
-def _write_headers(ws, state: str = "India"):
+def _write_headers(ws, state: str = "India", label: str = None):
     ws.merge_cells(f"A1:{chr(64 + len(COLUMNS))}1")
-    ws["A1"] = f"{state} – Electric / Electronics Shops  |  Google Maps"
+    ws["A1"] = f"{state} – {label or 'Google Maps Results'}  |  Google Maps"
     ws["A1"].font = Font(name="Arial", bold=True, size=13, color="FFFFFF")
     ws["A1"].fill = PatternFill("solid", start_color="1F4E79")
     ws["A1"].alignment = Alignment(horizontal="center", vertical="center")
@@ -439,8 +476,26 @@ def _write_headers(ws, state: str = "India"):
         ws.column_dimensions[chr(64 + col)].width = COL_WIDTHS.get(h, 16)
 
 
+def _excel_data_rows(path: str, default: int) -> int:
+    """Rows already in the Excel file (so rows missed while it was locked get re-appended).
+    Returns `default` if it can't be read."""
+    if not os.path.exists(path):
+        return 0
+    try:
+        from openpyxl import load_workbook
+        wb = load_workbook(path, read_only=True)
+        ws = wb["Results"] if "Results" in wb.sheetnames else wb.active
+        n = max((ws.max_row or 0) - 2, 0)
+        wb.close()
+        return n
+    except Exception:
+        return default
+
+
 def append_to_excel(new_rows: list, output_path: str, state: str = "India",
-                    logger: logging.Logger = None):
+                    logger: logging.Logger = None, label: str = None) -> bool:
+    """Append rows to the Excel file. Returns False if it could not be saved
+    (e.g. file open in Excel on Windows) — caller keeps the rows and retries."""
     from openpyxl import load_workbook
     log = logger or logging.getLogger(__name__)
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
@@ -453,10 +508,10 @@ def append_to_excel(new_rows: list, output_path: str, state: str = "India",
         except Exception:
             log.warning("Excel corrupt — rebuilding (data safe in checkpoint)")
             wb = Workbook(); ws = wb.active
-            ws.title = "Results"; _write_headers(ws, state)
+            ws.title = "Results"; _write_headers(ws, state, label)
     else:
         wb = Workbook(); ws = wb.active
-        ws.title = "Results"; _write_headers(ws, state)
+        ws.title = "Results"; _write_headers(ws, state, label)
 
     next_row = max(ws.max_row + 1, 3)
     for offset, row in enumerate(new_rows):
@@ -487,12 +542,23 @@ def append_to_excel(new_rows: list, output_path: str, state: str = "India",
     ws2.column_dimensions["A"].width = 24
     ws2.column_dimensions["B"].width = 28
 
-    wb.save(tmp_path)
-    if os.path.exists(output_path + ".bak"):
-        os.remove(output_path + ".bak")
-    if os.path.exists(output_path):
-        os.rename(output_path, output_path + ".bak")
-    os.rename(tmp_path, output_path)
+    try:
+        wb.save(tmp_path)
+        if os.path.exists(output_path):
+            replace_with_retry(output_path, output_path + ".bak", tries=5)
+        replace_with_retry(tmp_path, output_path, tries=5)
+        return True
+    except OSError as e:
+        # Windows: file locked because it is open in Excel. Data is safe in the checkpoint.
+        log.warning(f"Could not write Excel ({e}). Close the file; will retry next save.")
+        try:
+            if os.path.exists(output_path + ".bak") and not os.path.exists(output_path):
+                os.rename(output_path + ".bak", output_path)
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        except OSError:
+            pass
+        return False
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -502,7 +568,9 @@ def append_to_excel(new_rows: list, output_path: str, state: str = "India",
 def run_state(state: str, pincodes_for_state: list,
               checkpoint_path: str, excel_path: str,
               workers: int = 5, batch_size: int = 100,
-              test: bool = False, logger: logging.Logger = None):
+              test: bool = False, queries: list = None,
+              logger: logging.Logger = None, headless: bool = True,
+              stop_event_ext=None, label: str = None):
     """
     Scrape one state.
 
@@ -514,9 +582,14 @@ def run_state(state: str, pincodes_for_state: list,
         workers: Number of parallel Chrome browsers
         batch_size: Save to Excel every N new records
         test: If True, only scrape 2 pincodes per district
+        queries: List of search queries (e.g. ["pharmacy", "medical store"])
         logger: Logger instance
+        headless: hide Chrome windows
+        stop_event_ext: threading.Event — when set, workers stop and progress is saved
+        label: text for the Excel title (job name)
     """
     log = logger or logging.getLogger(__name__)
+    search_queries = queries or DEFAULT_QUERIES
 
     checkpoint = load_checkpoint(checkpoint_path, log)
     done_keys = set(checkpoint.get("done_keys", []))
@@ -537,20 +610,25 @@ def run_state(state: str, pincodes_for_state: list,
     for district, pincodes in pincodes_for_state:
         pins = pincodes[:2] if test else pincodes
         for pincode in pins:
-            for q in SEARCH_QUERIES:
+            for q in search_queries:
                 all_tasks.append((state, district, pincode, q))
 
+    num_queries = len(search_queries)
     total_tasks = len(all_tasks)
     pending = [t for t in all_tasks if f"{t[0]}|{t[2]}|{t[3]}" not in done_keys]
 
     log.info(f"State: {state}")
-    log.info(f"Total tasks: {total_tasks:,} ({total_tasks // 3:,} pincodes x 3 queries)")
+    log.info(f"Queries: {search_queries}")
+    log.info(f"Total tasks: {total_tasks:,} ({total_tasks // num_queries:,} pincodes x {num_queries} queries)")
     log.info(f"Already done: {total_tasks - len(pending):,}")
     log.info(f"Remaining: {len(pending):,}")
     log.info(f"Records so far: {len(rows):,}")
     log.info(f"Workers: {workers}")
 
     if not pending:
+        tail = rows[min(len(rows), _excel_data_rows(excel_path, len(rows))):]
+        if tail:
+            append_to_excel(tail, excel_path, state, log, label)
         log.info(f"State {state} already complete — skipping")
         return len(rows)
 
@@ -561,16 +639,24 @@ def run_state(state: str, pincodes_for_state: list,
     progress_lock = threading.Lock()
     save_lock = threading.Lock()
     stop_event = threading.Event()
+    ext_stop = stop_event_ext or threading.Event()
     progress_counter = [0]
-    last_saved_rec = [len(rows)]
+    last_saved_rec = [min(len(rows), _excel_data_rows(excel_path, len(rows)))]
     last_progress_log = [time.time()]
 
     for task in pending:
         task_q.put(task)
 
     def progress_watcher():
+        ticks = 0
         while not stop_event.is_set():
-            time.sleep(5)
+            time.sleep(1)
+            if ext_stop.is_set():
+                stop_event.set()
+                break
+            ticks += 1
+            if ticks % 5:
+                continue
             with progress_lock:
                 current = progress_counter[0]
 
@@ -590,21 +676,25 @@ def run_state(state: str, pincodes_for_state: list,
             new_count = total_rec - last_saved_rec[0]
 
             if new_count >= batch_size:
-                with save_lock:
-                    with fp_lock:
-                        rows_snap = list(result_list)
-                        fps_snap = set(seen_fps)
-                    with done_lock:
-                        dk_snap = set(done_keys)
-                    new_only = rows_snap[last_saved_rec[0]:]
-                    if new_only:
-                        append_to_excel(new_only, excel_path, state, log)
-                    save_checkpoint(checkpoint_path, dk_snap, rows_snap, fps_snap)
-                    last_saved_rec[0] = len(rows_snap)
-                    log.info(
-                        f"Saved: +{len(new_only)} appended | "
-                        f"Total: {len(rows_snap):,} records | "
-                        f"Tasks done: {current:,}")
+                try:
+                    with save_lock:
+                        with fp_lock:
+                            rows_snap = list(result_list)
+                            fps_snap = set(seen_fps)
+                        with done_lock:
+                            dk_snap = set(done_keys)
+                        new_only = rows_snap[last_saved_rec[0]:]
+                        excel_ok = (not new_only) or append_to_excel(
+                            new_only, excel_path, state, log, label)
+                        save_checkpoint(checkpoint_path, dk_snap, rows_snap, fps_snap)
+                        if excel_ok:
+                            last_saved_rec[0] = len(rows_snap)
+                        log.info(
+                            f"Saved: +{len(new_only)} appended | "
+                            f"Total: {len(rows_snap):,} records | "
+                            f"Tasks done: {current:,}")
+                except Exception as e:
+                    log.error(f"Periodic save failed (will retry): {e}")
 
     watcher = threading.Thread(target=progress_watcher, daemon=True)
     watcher.start()
@@ -612,7 +702,7 @@ def run_state(state: str, pincodes_for_state: list,
     # Verify Chrome works before launching all workers
     log.info("Verifying Chrome/chromedriver setup...")
     try:
-        test_driver = create_driver(0)
+        test_driver = create_driver(0, headless)
         test_driver.get("https://www.google.com/maps")
         time.sleep(2)
         test_driver.quit()
@@ -632,7 +722,7 @@ def run_state(state: str, pincodes_for_state: list,
             target=worker_fn,
             args=(wid, task_q, result_list, fp_lock, seen_fps,
                   done_keys, done_lock, progress_counter, progress_lock,
-                  stop_event, log),
+                  stop_event, log, headless),
             daemon=True,
         )
         t.start()
@@ -656,8 +746,8 @@ def run_state(state: str, pincodes_for_state: list,
             dk_final = set(done_keys)
 
         final_new = rows_final[last_saved_rec[0]:]
-        if final_new:
-            append_to_excel(final_new, excel_path, state, log)
+        if final_new and not append_to_excel(final_new, excel_path, state, log, label):
+            log.error("Excel not updated (file locked?). Records are safe in the checkpoint.")
         save_checkpoint(checkpoint_path, dk_final, rows_final, fps_final)
 
         log.info(f"State {state} done — {len(rows_final):,} total records")
@@ -665,7 +755,7 @@ def run_state(state: str, pincodes_for_state: list,
     # If we had tasks but completed 0, workers likely all crashed
     with progress_lock:
         tasks_completed = progress_counter[0]
-    if tasks_completed == 0 and len(pending) > 0:
+    if tasks_completed == 0 and len(pending) > 0 and not ext_stop.is_set():
         log.error(f"State {state}: 0 tasks completed out of {len(pending)} — all workers likely crashed")
         raise RuntimeError(
             f"All workers crashed for {state}: 0/{len(pending)} tasks completed, 0 records scraped"
@@ -682,9 +772,13 @@ def main():
     from config import state_log_path, setup_logger, list_all_states
 
     parser = argparse.ArgumentParser(
-        description="Google Maps scraper for electric/electronics shops")
+        description="Google Maps scraper — configurable search queries")
     parser.add_argument("--state", required=True,
                         help="State name (e.g. ASSAM) or 'list' to show all")
+    parser.add_argument("--queries", nargs="+", default=None,
+                        help="Search queries (e.g. --queries pharmacy 'medical store')")
+    parser.add_argument("--job-name", default=None,
+                        help="Job name for output folder (e.g. Pharmacy)")
     parser.add_argument("--workers", type=int, default=5)
     parser.add_argument("--batch-size", type=int, default=100)
     parser.add_argument("--test", action="store_true",
@@ -705,17 +799,18 @@ def main():
 
     log = setup_logger(
         f"scraper.{args.state}",
-        state_log_path(args.state),
+        state_log_path(args.state, args.job_name),
     )
 
     run_state(
         state=args.state,
         pincodes_for_state=all_pincodes[args.state],
-        checkpoint_path=state_checkpoint_path(args.state),
-        excel_path=state_excel_path(args.state),
+        checkpoint_path=state_checkpoint_path(args.state, args.job_name),
+        excel_path=state_excel_path(args.state, args.job_name),
         workers=args.workers,
         batch_size=args.batch_size,
         test=args.test,
+        queries=args.queries,
         logger=log,
     )
 

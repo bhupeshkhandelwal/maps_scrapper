@@ -5,11 +5,33 @@ Scrapes Google Maps for electric and electronics shops across all Indian states 
 
 ---
 
-## Requirements
+## Desktop app (Mac + Windows)
+
+The app runs in the background with a **system-tray / menu-bar icon**. Open the
+dashboard from the tray, pick states / districts / pincodes / queries, press Start,
+then close the browser tab — scraping continues. It only stops when you choose
+**Quit** from the tray icon (progress is saved; the next launch can continue).
+
+- Requires **Google Chrome** installed on the laptop (the chromedriver is fetched automatically).
+- Tray menu: Open Dashboard · status · Launch at login · Quit.
+- Dashboard **Settings**: output folder, hide Chrome windows (headless), auto-continue on start, launch at login.
+- Data lives in `~/Library/Application Support/MapsScraper` (Mac) or `%APPDATA%\MapsScraper` (Windows); Excel output goes to the folder chosen in Settings.
+- If the laptop sleeps, scraping may pause; if a state shows *failed* after waking, press **Resume**.
+- Unsigned build: on Mac use right-click → Open (or System Settings → Privacy & Security → Open Anyway); on Windows choose “More info → Run anyway”. Drag the app into Applications before first launch.
+- Mac builds match the build machine's CPU (Apple Silicon vs Intel); build on each type or use a universal2 Python.
+
+Run from source: `pip install -r requirements.txt && python app.py`
+
+Build installers (PyInstaller cannot cross-compile — build on each OS):
+`./build_mac.sh` → `dist/MapsScraper.dmg` · `build_windows.bat` → `dist\MapsScraper\MapsScraper.exe`
+
+---
+
+## Requirements (CLI use)
 
 | Requirement | How to get it |
 |-------------|--------------|
-| Python 3.8+ | https://www.python.org/downloads/ |
+| Python 3.10+ | https://www.python.org/downloads/ |
 | Google Chrome | Already installed on most PCs |
 | Python packages | `pip install -r requirements.txt` |
 
@@ -78,6 +100,10 @@ python scraper.py --state MAHARASHTRA             # single state auto-resumes
 
 ```
 mapsdata/
+  app.py              # Tray app entry (dashboard server + background scraper)
+  dashboard.py        # Flask dashboard / API
+  autostart.py        # Launch-at-login (LaunchAgent / Registry)
+  MapsScraper.spec    # PyInstaller build
   scraper.py          # Core scraping module
   orchestrator.py     # State queue manager (runs states one-by-one)
   config.py           # Shared config, logging, pincode loader

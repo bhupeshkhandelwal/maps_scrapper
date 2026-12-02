@@ -264,7 +264,88 @@
   /* Table scrollable */
   .table-wrap { max-height: 500px; overflow-y: auto; }
 
+  /* Query section */
+  .query-section { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+  .query-section h3 { font-size: 13px; font-weight: 600; margin-bottom: 10px; color: var(--muted); }
+
+  .preset-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+  .preset-chip {
+    padding: 5px 12px;
+    border-radius: 16px;
+    font-size: 12px;
+    cursor: pointer;
+    background: var(--surface2);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    transition: all 0.15s;
+  }
+  .preset-chip:hover { border-color: var(--accent); color: var(--text); }
+  .preset-chip.active { background: rgba(79,143,247,0.15); border-color: var(--accent); color: var(--accent); }
+  .preset-chip .del {
+    margin-left: 6px;
+    color: var(--muted);
+    font-size: 10px;
+    cursor: pointer;
+  }
+  .preset-chip .del:hover { color: var(--red); }
+
+  .query-input-row { display: flex; gap: 8px; align-items: flex-end; }
+  .query-input-row input { flex: 1; }
+  .query-tags { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 8px; min-height: 28px; }
+  .query-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 10px;
+    border-radius: 4px;
+    font-size: 12px;
+    background: rgba(79,143,247,0.12);
+    color: var(--accent);
+  }
+  .query-tag .remove {
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 1;
+    color: var(--muted);
+  }
+  .query-tag .remove:hover { color: var(--red); }
+
+  .job-info {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .job-info span.active-job { color: var(--accent); font-weight: 500; }
+
+  .save-preset-row { display: flex; gap: 6px; margin-top: 8px; }
+  .save-preset-row input { flex: 1; max-width: 200px; }
+  .btn-small {
+    padding: 4px 12px;
+    font-size: 11px;
+    border-radius: 4px;
+    border: none;
+    cursor: pointer;
+  }
+  .btn-small.accent { background: var(--accent); color: #fff; }
+  .btn-small.muted { background: var(--surface2); color: var(--muted); border: 1px solid var(--border); }
+
   /* Responsive */
+  /* Scope picker + settings */
+  .scope-box { margin-top: 16px; }
+  .scope-box details { background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; padding: 8px 12px; }
+  .scope-box summary { cursor: pointer; font-size: 13px; font-weight: 500; }
+  .scope-box .hint { color: var(--muted); font-size: 12px; margin: 6px 0; }
+  .district-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 12px; max-height: 180px; overflow: auto; margin: 8px 0; font-size: 12px; }
+  .district-grid label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  .scope-box textarea, .settings-grid input[type=text] { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 8px; font-size: 12px; font-family: inherit; }
+  .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px 24px; align-items: end; }
+  .settings-grid .row { display: flex; gap: 8px; align-items: center; }
+  .settings-grid .check { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+  .bg-note { font-size: 12px; color: var(--muted); margin-top: 10px; }
+
   @media (max-width: 768px) {
     .control-row { flex-direction: column; }
     .control-group select { min-width: 100%; }
@@ -315,7 +396,7 @@
     <div class="control-row">
       <div class="control-group">
         <label>Select States</label>
-        <select id="stateSelect" multiple></select>
+        <select id="stateSelect" multiple onchange="renderScope()"></select>
       </div>
       <div class="control-group">
         <label>Workers</label>
@@ -329,11 +410,57 @@
         <input type="checkbox" id="testMode">
         <label for="testMode">Test mode (2 pincodes/district)</label>
       </div>
+      <div class="control-group">
+        <label>Job Name</label>
+        <input type="text" id="jobName" placeholder="e.g. Pharmacy" style="min-width:160px">
+      </div>
       <button class="btn-start" id="btnStart" onclick="startScraper()">Start</button>
       <button class="btn-resume" id="btnResume" onclick="resumeScraper()">Resume</button>
       <button class="btn-stop" id="btnStop" onclick="stopScraper()" style="display:none">Stop</button>
       <button class="btn-stop" id="btnReset" onclick="resetQueue()" style="font-size:12px;padding:6px 14px;background:var(--muted)">Reset Queue</button>
     </div>
+
+    <!-- Optional scope: districts / pincodes -->
+    <div class="scope-box" id="scopeBox"></div>
+
+    <!-- Query Management -->
+    <div class="query-section">
+      <h3>Search Queries</h3>
+      <div class="preset-chips" id="presetChips"></div>
+      <div class="query-input-row">
+        <div class="control-group" style="flex:1">
+          <label>Add query (press Enter)</label>
+          <input type="text" id="queryInput" placeholder="e.g. pharmacy, medical store..." onkeydown="if(event.key==='Enter')addQuery()">
+        </div>
+        <button class="btn-small accent" onclick="addQuery()">Add</button>
+        <button class="btn-small muted" onclick="clearQueries()">Clear</button>
+      </div>
+      <div class="query-tags" id="queryTags"></div>
+      <div class="save-preset-row">
+        <input type="text" id="presetName" placeholder="Save as preset...">
+        <button class="btn-small accent" onclick="savePreset()">Save Preset</button>
+      </div>
+      <div class="job-info" id="jobInfo"></div>
+    </div>
+  </div>
+
+  <!-- Settings -->
+  <div class="controls">
+    <h2>Settings</h2>
+    <div class="settings-grid">
+      <div class="control-group" style="grid-column: 1 / -1">
+        <label>Output folder (where Excel files are saved)</label>
+        <div class="row">
+          <input type="text" id="outputDir" placeholder="Full folder path, e.g. /Users/me/MapsData or C:\Users\me\MapsData">
+          <button class="btn-small accent" onclick="saveSettings({output_dir: document.getElementById('outputDir').value})">Save</button>
+          <button class="btn-small muted" onclick="openOutput()">Open</button>
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" id="setHeadless" onchange="saveSettings({headless: this.checked})"> Hide Chrome windows (headless)</label>
+      <label class="check"><input type="checkbox" id="setAutoResume" onchange="saveSettings({auto_resume: this.checked})"> Continue unfinished run when the app starts</label>
+      <label class="check"><input type="checkbox" id="setLogin" onchange="saveSettings({launch_at_login: this.checked})"> Launch at login</label>
+    </div>
+    <div class="bg-note">Scraping keeps running in the background. You can close this tab or the browser; use the tray icon &rarr; <b>Quit</b> to stop it. If Google shows CAPTCHAs, turn off &ldquo;Hide Chrome windows&rdquo; and lower Workers. Changes apply to the next run.</div>
   </div>
 
   <!-- States Table -->
@@ -390,6 +517,8 @@ const API = '';
 let currentFilter = 'all';
 let allStatesData = {};
 let logInterval = null;
+let currentQueries = [];
+let presets = {};
 
 // ── State select ─────────────────────────────────────
 async function loadStates() {
@@ -442,6 +571,17 @@ async function refreshStatus() {
     document.getElementById('statPending').textContent = q.pending.length;
     document.getElementById('statFailed').textContent = Object.keys(q.failed).length;
     document.getElementById('statRecords').textContent = totalRecords.toLocaleString();
+
+    // Job info
+    const jobInfo = document.getElementById('jobInfo');
+    if (q.job_name || q.queries) {
+      const parts = [];
+      if (q.job_name) parts.push(`Job: <span class="active-job">${escHtml(q.job_name)}</span>`);
+      if (q.queries) parts.push(`Queries: ${q.queries.map(q => escHtml(q)).join(', ')}`);
+      jobInfo.innerHTML = parts.join(' | ');
+    } else {
+      jobInfo.innerHTML = '';
+    }
 
     // Store and render table
     allStatesData = data.states;
@@ -500,17 +640,178 @@ function setFilter(f) {
   renderTable();
 }
 
+// ── Query Management ─────────────────────────────────
+async function loadPresets() {
+  try {
+    const res = await fetch(`${API}/api/presets`);
+    presets = await res.json();
+    renderPresets();
+  } catch (e) {}
+}
+
+function renderPresets() {
+  const container = document.getElementById('presetChips');
+  container.innerHTML = Object.entries(presets).map(([name, queries]) =>
+    `<div class="preset-chip" onclick="applyPreset('${escAttr(name)}')">
+      ${escHtml(name)}
+      <span class="del" onclick="event.stopPropagation();deletePreset('${escAttr(name)}')">&times;</span>
+    </div>`
+  ).join('');
+}
+
+function applyPreset(name) {
+  if (!presets[name]) return;
+  currentQueries = [...presets[name]];
+  document.getElementById('jobName').value = name;
+  renderQueryTags();
+  // Highlight active chip
+  document.querySelectorAll('.preset-chip').forEach(el => {
+    el.classList.toggle('active', el.textContent.trim().startsWith(name));
+  });
+  showToast(`Loaded "${name}" queries`, 'success');
+}
+
+async function deletePreset(name) {
+  if (!confirm(`Delete preset "${name}"?`)) return;
+  try {
+    await fetch(`${API}/api/presets/${encodeURIComponent(name)}`, { method: 'DELETE' });
+    delete presets[name];
+    renderPresets();
+    showToast(`Deleted "${name}"`, 'success');
+  } catch (e) {
+    showToast('Failed to delete preset', 'error');
+  }
+}
+
+async function savePreset() {
+  const name = document.getElementById('presetName').value.trim();
+  if (!name) { showToast('Enter a preset name', 'error'); return; }
+  if (!currentQueries.length) { showToast('Add queries first', 'error'); return; }
+  try {
+    const res = await fetch(`${API}/api/presets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, queries: currentQueries }),
+    });
+    if (res.ok) {
+      presets[name] = [...currentQueries];
+      renderPresets();
+      document.getElementById('presetName').value = '';
+      showToast(`Preset "${name}" saved`, 'success');
+    }
+  } catch (e) {
+    showToast('Failed to save preset', 'error');
+  }
+}
+
+function addQuery() {
+  const input = document.getElementById('queryInput');
+  const val = input.value.trim().toLowerCase();
+  if (!val) return;
+  if (!currentQueries.includes(val)) {
+    currentQueries.push(val);
+    renderQueryTags();
+  }
+  input.value = '';
+  input.focus();
+}
+
+function removeQuery(idx) {
+  currentQueries.splice(idx, 1);
+  renderQueryTags();
+}
+
+function clearQueries() {
+  currentQueries = [];
+  renderQueryTags();
+  document.querySelectorAll('.preset-chip').forEach(el => el.classList.remove('active'));
+}
+
+function renderQueryTags() {
+  const container = document.getElementById('queryTags');
+  if (!currentQueries.length) {
+    container.innerHTML = '<span style="color:var(--muted);font-size:12px">Using default queries (electric shop, electrical store, electronics shop)</span>';
+    return;
+  }
+  container.innerHTML = currentQueries.map((q, i) =>
+    `<span class="query-tag">${escHtml(q)} <span class="remove" onclick="removeQuery(${i})">&times;</span></span>`
+  ).join('');
+}
+
+// ── Scope (districts / pincodes) ─────────────────────
+const districtCache = {};
+async function renderScope() {
+  const states = Array.from(document.getElementById('stateSelect').selectedOptions).map(o => o.value);
+  const box = document.getElementById('scopeBox');
+  if (!states.length) { box.innerHTML = ''; return; }
+  // keep what the user already typed/ticked
+  const keep = readScope(true);
+  box.innerHTML = '<div class="hint">Optional: narrow to specific districts or pincodes. Leave empty to scrape the whole state.</div>' +
+    states.map((st, i) => `<details data-state="${escAttr(st)}"><summary>${escHtml(st)} — scope</summary>
+      <div class="district-grid" id="dg_${i}">Loading…</div>
+      <div class="hint">Extra pincodes (comma or space separated; any 6-digit pincode, even outside the list):</div>
+      <textarea rows="2" id="pc_${i}"></textarea></details>`).join('');
+  for (let i = 0; i < states.length; i++) {
+    const st = states[i];
+    try {
+      if (!districtCache[st]) districtCache[st] = await (await fetch(`${API}/api/districts/${encodeURIComponent(st)}`)).json();
+      const picked = new Set((keep[st] && keep[st].districts) || []);
+      document.getElementById(`dg_${i}`).innerHTML = districtCache[st].map(d =>
+        `<label><input type="checkbox" value="${escAttr(d.district)}" ${picked.has(d.district) ? 'checked' : ''}> ${escHtml(d.district)} (${d.pincodes.length})</label>`).join('');
+      if (keep[st] && keep[st].pincodes) document.getElementById(`pc_${i}`).value = keep[st].pincodes.join(', ');
+    } catch (e) { document.getElementById(`dg_${i}`).textContent = 'Failed to load districts'; }
+  }
+}
+function readScope(silent) {
+  const out = {};
+  document.querySelectorAll('#scopeBox details').forEach((d, i) => {
+    const districts = Array.from(d.querySelectorAll('input[type=checkbox]:checked')).map(c => c.value);
+    const raw = (d.querySelector('textarea') || {}).value || '';
+    const pincodes = (raw.match(/\d{6}/g) || []).map(Number);
+    if (districts.length || pincodes.length) out[d.dataset.state] = { districts, pincodes };
+  });
+  return out;
+}
+
+// ── Settings ─────────────────────────────────────────
+async function loadSettings() {
+  try {
+    const s = await (await fetch(`${API}/api/settings`)).json();
+    document.getElementById('outputDir').value = s.output_dir || '';
+    document.getElementById('outputDir').placeholder = s.output_dir_effective || '';
+    document.getElementById('setHeadless').checked = !!s.headless;
+    document.getElementById('setAutoResume').checked = !!s.auto_resume;
+    document.getElementById('setLogin').checked = !!s.launch_at_login;
+  } catch (e) { showToast('Failed to load settings', 'error'); }
+}
+async function saveSettings(patch) {
+  try {
+    const res = await fetch(`${API}/api/settings`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) });
+    const data = await res.json();
+    if (res.ok) showToast('Settings saved', 'success'); else showToast(data.error, 'error');
+  } catch (e) { showToast('Failed to save settings', 'error'); }
+  loadSettings();
+}
+async function openOutput() {
+  try { await fetch(`${API}/api/open-output`, { method: 'POST' }); } catch (e) {}
+}
+
 // ── Controls ─────────────────────────────────────────
 async function startScraper() {
   const sel = document.getElementById('stateSelect');
   const states = Array.from(sel.selectedOptions).map(o => o.value);
   if (!states.length) { showToast('Select at least one state', 'error'); return; }
 
+  const jobName = document.getElementById('jobName').value.trim();
   const body = {
     states,
     workers: parseInt(document.getElementById('workers').value),
     batch_size: parseInt(document.getElementById('batchSize').value),
     test: document.getElementById('testMode').checked,
+    queries: currentQueries.length ? currentQueries : null,
+    job_name: jobName || null,
+    selection: Object.keys(readScope()).length ? readScope() : null,
   };
 
   try {
@@ -521,7 +822,8 @@ async function startScraper() {
     });
     const data = await res.json();
     if (res.ok) {
-      showToast(`Started for ${data.states.length} states`, 'success');
+      const label = data.job_name ? ` [${data.job_name}]` : '';
+      showToast(`Started for ${data.states.length} states${label}`, 'success');
     } else {
       showToast(data.error, 'error');
     }
@@ -554,7 +856,7 @@ async function stopScraper() {
   try {
     const res = await fetch(`${API}/api/stop`, { method: 'POST' });
     const data = await res.json();
-    if (res.ok) showToast('Stop requested — will finish current state', 'success');
+    if (res.ok) showToast('Stopping — progress is saved, use Resume to continue', 'success');
     else showToast(data.error, 'error');
   } catch (e) {
     showToast('Failed to stop', 'error');
@@ -651,6 +953,9 @@ function showToast(msg, type) {
 
 // ── Init ─────────────────────────────────────────────
 loadStates();
+loadPresets();
+loadSettings();
+renderQueryTags();
 refreshStatus();
 setInterval(refreshStatus, 3000);
 setInterval(fetchLogs, 5000);

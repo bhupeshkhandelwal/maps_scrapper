@@ -4,11 +4,12 @@ Orchestrator — runs the scraper state-by-state with queue management.
 Designed for background/server execution.
 
 Usage:
-    python orchestrator.py --all                         # All states
+    python orchestrator.py --all                         # All states (default queries)
     python orchestrator.py --states MAHARASHTRA KARNATAKA
+    python orchestrator.py --all --queries pharmacy "medical store"
+    python orchestrator.py --all --job-name Pharmacy --queries pharmacy "medical store"
     python orchestrator.py --resume                      # Resume from queue
     python orchestrator.py --status                      # Show queue status
-    python orchestrator.py --all --workers 3 --test      # Test mode
 
 Background:
     nohup python orchestrator.py --all --workers 3 > /dev/null 2>&1 &
@@ -20,13 +21,14 @@ import datetime
 import gc
 import json
 import os
-import subprocess
+import shutil
 import sys
 import time
 
 from config import (
-    LOGS_DIR, ensure_dirs, load_pincodes, list_all_states,
-    setup_logger, state_checkpoint_path, state_excel_path, state_log_path,
+    LOGS_DIR, ensure_dirs, load_pincodes, list_all_states, load_settings,
+    apply_selection, replace_with_retry, setup_logger, state_checkpoint_path, state_excel_path,
+    state_log_path,
 )
 from scraper import run_state
 
@@ -36,7 +38,7 @@ QUEUE_FILE = os.path.join(LOGS_DIR, "state_queue.json")
 def load_queue() -> dict:
     if os.path.exists(QUEUE_FILE):
         try:
-            with open(QUEUE_FILE) as f:
+            with open(QUEUE_FILE, encoding="utf-8") as f:
                 return json.load(f)
         except Exception:
             pass
@@ -45,6 +47,9 @@ def load_queue() -> dict:
         "in_progress": None,
         "completed": [],
         "failed": {},
+        "job_name": None,
+        "queries": None,
+        "selection": None,
         "updated_at": None,
     }
 
@@ -53,23 +58,29 @@ def save_queue(q: dict):
     ensure_dirs(LOGS_DIR)
     q["updated_at"] = datetime.datetime.now().isoformat()
     tmp = QUEUE_FILE + ".tmp"
-    with open(tmp, "w") as f:
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(q, f, indent=2)
     if os.path.exists(QUEUE_FILE):
-        os.replace(QUEUE_FILE, QUEUE_FILE + ".bak")
-    os.rename(tmp, QUEUE_FILE)
+        try:
+            shutil.copyfile(QUEUE_FILE, QUEUE_FILE + ".bak")
+        except OSError:
+            pass
+    replace_with_retry(tmp, QUEUE_FILE)
 
 
-def init_queue(states: list) -> dict:
-    """Create a fresh queue with the given states."""
-    existing = load_queue()
-    already_done = set(existing.get("completed", []))
-
+def init_queue(states: list, job_name: str = None, queries: list = None,
+               selection: dict = None) -> dict:
+    """Create a fresh queue with the given states.
+    Finished work is skipped cheaply through each state's checkpoint, so we
+    always queue every requested state (a different district subset must run)."""
     q = {
-        "pending": [s for s in states if s not in already_done],
+        "pending": list(states),
         "in_progress": None,
-        "completed": list(already_done),
-        "failed": existing.get("failed", {}),
+        "completed": [],
+        "failed": {},
+        "job_name": job_name,
+        "queries": queries,
+        "selection": selection,
         "updated_at": None,
     }
     save_queue(q)
@@ -77,11 +88,19 @@ def init_queue(states: list) -> dict:
 
 
 def cleanup_chrome(logger):
-    """Kill orphaned chromedriver/chrome processes."""
+    """Kill leftover chrome/chromedriver processes that belong to THIS process only."""
     try:
-        subprocess.run(["pkill", "-f", "chromedriver"],
-                       capture_output=True, timeout=10)
-        time.sleep(2)
+        import psutil
+        kids = psutil.Process().children(recursive=True)
+        for p in kids:
+            try:
+                n = p.name().lower()
+                if "chrome" in n or "chromedriver" in n:
+                    p.kill()
+            except psutil.Error:
+                pass
+        if kids:
+            time.sleep(1)
     except Exception as e:
         logger.debug(f"Chrome cleanup: {e}")
 
@@ -93,6 +112,8 @@ def print_status():
     print(f"  Scraper Queue Status")
     print(f"  Updated: {q.get('updated_at', 'never')}")
     print(f"{'=' * 50}")
+    print(f"  Job Name    : {q.get('job_name', 'default')}")
+    print(f"  Queries     : {q.get('queries', 'default')}")
     print(f"  In Progress : {q.get('in_progress', 'none')}")
     print(f"  Pending     : {len(q.get('pending', []))}")
     print(f"  Completed   : {len(q.get('completed', []))}")
@@ -118,16 +139,28 @@ def print_status():
 
 def run_orchestrator(states: list, workers: int = 3, batch_size: int = 100,
                      test: bool = False, resume: bool = False,
-                     stop_event=None):
+                     stop_event=None, queries: list = None,
+                     job_name: str = None, selection: dict = None,
+                     headless: bool = None):
     """
     Run scraper state-by-state.
     stop_event: optional threading.Event — set it to gracefully stop between states.
+    queries: list of search queries (e.g. ["pharmacy", "medical store"])
+    job_name: name for output folder (e.g. "Pharmacy")
+    selection: {state: {"districts": [...], "pincodes": [...]}} to narrow scope
+    headless: hide Chrome windows (None = use the saved setting)
     """
+    if headless is None:
+        headless = load_settings()["headless"]
     ensure_dirs(LOGS_DIR)
     log = setup_logger("orchestrator", os.path.join(LOGS_DIR, "orchestrator.log"))
 
     if resume:
         q = load_queue()
+        # Restore job_name and queries from saved queue
+        job_name = job_name or q.get("job_name")
+        queries = queries or q.get("queries")
+        selection = selection or q.get("selection")
         # Move failed states back to pending for retry
         if q.get("failed"):
             retry = list(q["failed"].keys())
@@ -140,11 +173,15 @@ def run_orchestrator(states: list, workers: int = 3, batch_size: int = 100,
             q["in_progress"] = None
         save_queue(q)
     else:
-        q = init_queue(states)
+        q = init_queue(states, job_name, queries, selection)
+
+    q["options"] = {"workers": workers, "batch_size": batch_size, "test": test}
+    save_queue(q)
 
     total = len(q["pending"]) + len(q.get("completed", []))
     log.info(f"Orchestrator started — {len(q['pending'])} states pending, "
              f"{len(q.get('completed', []))} already done, {total} total")
+    log.info(f"Job: {job_name or 'default'} | Queries: {queries or 'default'}")
 
     all_pincodes = load_pincodes()
 
@@ -166,8 +203,8 @@ def run_orchestrator(states: list, workers: int = 3, batch_size: int = 100,
             continue
 
         state_log = setup_logger(
-            f"scraper.{state}",
-            state_log_path(state),
+            f"scraper.{job_name or 'default'}.{state}",
+            state_log_path(state, job_name),
         )
 
         log.info(f"{'=' * 40}")
@@ -178,14 +215,27 @@ def run_orchestrator(states: list, workers: int = 3, batch_size: int = 100,
         try:
             record_count = run_state(
                 state=state,
-                pincodes_for_state=all_pincodes[state],
-                checkpoint_path=state_checkpoint_path(state),
-                excel_path=state_excel_path(state),
+                pincodes_for_state=apply_selection(
+                    all_pincodes[state], (selection or {}).get(state)),
+                checkpoint_path=state_checkpoint_path(state, job_name),
+                excel_path=state_excel_path(state, job_name),
                 workers=workers,
                 batch_size=batch_size,
                 test=test,
+                queries=queries,
                 logger=state_log,
+                headless=headless,
+                stop_event_ext=stop_event,
+                label=job_name,
             )
+            if stop_event and stop_event.is_set():
+                # stopped mid-state: progress is checkpointed, run it again on resume
+                q["pending"].insert(0, state)
+                q["in_progress"] = None
+                save_queue(q)
+                cleanup_chrome(log)
+                log.info(f"Stopped during {state} — progress saved")
+                return
             q["completed"].append(state)
             q["in_progress"] = None
             log.info(f"State {state} completed — {record_count:,} records")
@@ -211,7 +261,10 @@ def run_orchestrator(states: list, workers: int = 3, batch_size: int = 100,
         if q["pending"]:
             cooldown = 30
             log.info(f"Cool-down {cooldown}s before next state")
-            time.sleep(cooldown)
+            if stop_event:
+                stop_event.wait(cooldown)  # wakes immediately on stop
+            else:
+                time.sleep(cooldown)
 
     log.info(f"All states processed!")
     log.info(f"Completed: {len(q['completed'])}")
@@ -235,6 +288,10 @@ def main():
     group.add_argument("--status", action="store_true",
                        help="Show current queue status")
 
+    parser.add_argument("--queries", nargs="+", default=None,
+                        help="Search queries (e.g. --queries pharmacy 'medical store')")
+    parser.add_argument("--job-name", default=None,
+                        help="Job name for output folder (e.g. Pharmacy)")
     parser.add_argument("--workers", type=int, default=3,
                         help="Chrome browsers per state (default: 3)")
     parser.add_argument("--batch-size", type=int, default=100,
@@ -262,14 +319,17 @@ def main():
     if args.resume:
         run_orchestrator([], workers=args.workers,
                          batch_size=args.batch_size, test=args.test,
-                         resume=True)
+                         resume=True, queries=args.queries,
+                         job_name=args.job_name)
     elif args.all:
         all_states = list_all_states()
         run_orchestrator(all_states, workers=args.workers,
-                         batch_size=args.batch_size, test=args.test)
+                         batch_size=args.batch_size, test=args.test,
+                         queries=args.queries, job_name=args.job_name)
     else:
         run_orchestrator(args.states, workers=args.workers,
-                         batch_size=args.batch_size, test=args.test)
+                         batch_size=args.batch_size, test=args.test,
+                         queries=args.queries, job_name=args.job_name)
 
 
 if __name__ == "__main__":
