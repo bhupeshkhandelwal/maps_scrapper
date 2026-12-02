@@ -1,0 +1,24 @@
+# AppVeyor: free Windows build for public repos -> Maps Scraper Setup.exe
+version: 1.0.{build}
+image: Visual Studio 2022
+
+environment:
+  PYTHON: C:\Python312-x64
+
+install:
+  - set PATH=%PYTHON%;%PYTHON%\Scripts;%PATH%
+  - ps: Install-Product node 22 x64
+  - python --version
+  - node --version
+  - python -m pip install -r requirements-build.txt
+
+build_script:
+  - pyinstaller MapsScraper.spec --noconfirm
+  - cd desktop
+  - npm ci
+  - node node_modules\electron\install.js
+  - npm run dist
+
+artifacts:
+  - path: desktop\dist\*Setup*.exe
+    name: MapsScraper-Windows-Setup
